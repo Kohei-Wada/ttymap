@@ -2740,7 +2740,6 @@ dependencies = [
  "cargo-husky",
  "clap",
  "compact_str",
- "crossbeam-channel",
  "crossterm",
  "jiff",
  "libc",
@@ -2750,6 +2749,7 @@ dependencies = [
  "serde",
  "serde_json",
  "swash",
+ "tempfile",
  "ttymap-cli",
  "ttymap-config",
  "ttymap-engine",
@@ -2771,7 +2771,6 @@ dependencies = [
  "ttymap-config",
  "ttymap-engine",
  "ttymap-lua",
- "ttymap-shared",
 ]
 
 [[package]]
@@ -2801,6 +2800,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 2.0.21",
  "unicode-width 0.2.3",
  "ureq",
@@ -2814,9 +2814,9 @@ dependencies = [
  "log",
  "mlua",
  "ratatui",
- "serde",
  "serde_json",
  "sgp4",
+ "tempfile",
  "ttymap-config",
  "ttymap-engine",
  "ttymap-shared",
@@ -2828,7 +2828,6 @@ dependencies = [
 name = "ttymap-shared"
 version = "0.17.0"
 dependencies = [
- "log",
  "serde",
  "ttymap-engine",
 ]

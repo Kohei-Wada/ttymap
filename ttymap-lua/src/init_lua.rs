@@ -263,6 +263,9 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     runtime.set("overlay_redraw_ms", d.runtime.overlay_redraw_ms)?;
     runtime.set("window_width", d.runtime.window_width)?;
     runtime.set("show_ui", d.runtime.show_ui)?;
+    if let Some(words) = &d.runtime.engine_command {
+        runtime.set("engine_command", words.clone())?;
+    }
     opt.set("runtime", runtime)?;
 
     opt.set("windows", lua.create_table()?)?;
@@ -398,6 +401,9 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         if let Ok(v) = t.get::<bool>("show_ui") {
             cfg.runtime.show_ui = v;
         }
+        if let Ok(v) = t.get::<Value>("engine_command") {
+            cfg.runtime.engine_command = read_engine_command(&v).ok().flatten();
+        }
     }
 
     Ok(cfg)
@@ -431,8 +437,39 @@ pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String>
     if let Some(notice) = source.ok().and_then(|s| TileSource::removed_notice(&s)) {
         problems.push(format!("ttymap.opt.tile.source: {notice}"));
     }
+    let command = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"))
+        .and_then(|t| t.get::<Table>("runtime"))
+        .and_then(|t| t.get::<Value>("engine_command"));
+    if let Ok(Err(problem)) = command.as_ref().map(read_engine_command) {
+        problems.push(format!("ttymap.opt.runtime.engine_command: {problem}"));
+    }
     problems.extend(read_windows(lua));
     problems
+}
+
+/// `ttymap.opt.runtime.engine_command`: nil, or a list of one or more
+/// strings.
+fn read_engine_command(value: &Value) -> Result<Option<Vec<String>>, String> {
+    let words = match value {
+        Value::Nil => return Ok(None),
+        Value::Table(t) if t.raw_len() > 0 && t.pairs::<Value, Value>().count() == t.raw_len() => t
+            .sequence_values::<Value>()
+            .map(|v| match v {
+                Ok(Value::String(s)) => Some(s.to_string_lossy()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>(),
+        _ => None,
+    };
+    words.map(Some).ok_or_else(|| {
+        format!(
+            "expected a list of words like {{ \"ssh\", \"host\", \"ttymap\", \"engine-worker\" }}, got {}",
+            show(value)
+        )
+    })
 }
 
 /// What is wrong in the `ttymap.opt.windows` entries.
@@ -680,6 +717,42 @@ mod tests {
         );
         let (_, problems) = read_opt_problems(r#"ttymap.opt.tile.source = "openfreemap""#);
         assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn opt_runtime_engine_command_is_a_list_of_words() {
+        let (cfg, _) = run(
+            r#"ttymap.opt.runtime.engine_command = { "ssh", "-T", "far", "ttymap", "engine-worker" }"#,
+        );
+        assert_eq!(
+            cfg.runtime.engine_command.as_deref(),
+            Some(&["ssh", "-T", "far", "ttymap", "engine-worker"].map(String::from)[..])
+        );
+        let (cfg, _) = run("");
+        assert_eq!(cfg.runtime.engine_command, None);
+        let (_, problems) = read_opt_problems("");
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn opt_runtime_engine_command_of_another_shape_is_named_and_not_used() {
+        for value in [
+            r#""ssh far ttymap engine-worker""#,
+            "{}",
+            r#"{ "ssh", 3 }"#,
+            r#"{ "ssh", cmd = "x" }"#,
+        ] {
+            let source = format!("ttymap.opt.runtime.engine_command = {value}");
+            let (cfg, _) = run(&source);
+            assert_eq!(cfg.runtime.engine_command, None, "{source}");
+            let (_, problems) = read_opt_problems(&source);
+            assert_eq!(problems.len(), 1, "{source}: {problems:?}");
+            assert!(
+                problems[0]
+                    .starts_with("ttymap.opt.runtime.engine_command: expected a list of words"),
+                "{problems:?}"
+            );
+        }
     }
 
     #[test]

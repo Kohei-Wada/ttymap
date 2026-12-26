@@ -100,7 +100,7 @@ fn non_2xx_is_http_error() {
         Err(FetchError::Http(503))
     );
     assert_eq!(
-        http.get_json::<serde_json::Value>(&format!("{base}/missing")),
+        http.request_bytes("GET", &format!("{base}/missing"), &[], &[]),
         Err(FetchError::Http(404))
     );
 }
@@ -115,8 +115,10 @@ fn follows_redirects_and_sends_user_agent() {
         }
     });
     let http = client(Duration::from_secs(5));
-    let v: serde_json::Value = http.get_json(&format!("{base}/old")).unwrap();
-    assert_eq!(v["ok"], true);
+    assert_eq!(
+        http.get_bytes(&format!("{base}/old")).unwrap(),
+        b"{\"ok\":true}"
+    );
     let first = rx.recv().unwrap();
     assert!(first.header("user-agent").unwrap().starts_with("ttymap/"));
     assert!(rx.recv().unwrap().head.starts_with("GET /new "));
@@ -221,9 +223,9 @@ fn mid_body_disconnect() {
     let err = http.get_bytes(&format!("{base}/cut")).unwrap_err();
     assert!(matches!(err, FetchError::Network(_)), "{err:?}");
     let err = http
-        .get_json::<serde_json::Value>(&format!("{base}/cut"))
+        .request_bytes("POST", &format!("{base}/cut"), &[], &[])
         .unwrap_err();
-    assert!(matches!(err, FetchError::Parse(_)), "{err:?}");
+    assert!(matches!(err, FetchError::Network(_)), "{err:?}");
 }
 
 fn target(req: &Request) -> &str {

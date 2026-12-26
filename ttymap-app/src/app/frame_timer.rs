@@ -84,9 +84,18 @@ fn run_loop(event_tx: mpsc::Sender<AppEvent>, interval: Duration, should_quit: A
 /// are spaced by `min_interval`, and while a requested map frame is
 /// on its way the paint waits for it (up to `max_frame_wait`) rather
 /// than spending the budget on the stale frame.
+///
+/// An engine at the far end of a line takes a round trip to answer, so
+/// [`Self::ahead`] paints without waiting and lets Draws run ahead of
+/// their frames instead, up to a limit, so they cannot pile up on a
+/// line or an engine slower than the paints.
 pub struct PaintPacer {
     min_interval: Duration,
     max_frame_wait: Duration,
+    /// Most Draws that may be owed a frame at once; `None` for no limit.
+    max_ahead: Option<u64>,
+    /// Id of the latest Draw a frame has answered.
+    answered: u64,
     last_paint: Option<Instant>,
     awaiting_frame_since: Option<Instant>,
     /// Id of the Draw that started the hold; only its frame (or a later
@@ -101,11 +110,34 @@ impl PaintPacer {
         Self {
             min_interval,
             max_frame_wait,
+            max_ahead: None,
+            answered: 0,
             last_paint: None,
             awaiting_frame_since: None,
             awaited: 0,
             requested: 0,
         }
+    }
+
+    /// For a far engine: never hold the paint for a frame, and owe at
+    /// most `max_ahead` Draws a frame.
+    pub fn ahead(min_interval: Duration, max_ahead: u64) -> Self {
+        Self {
+            max_ahead: Some(max_ahead),
+            ..Self::new(min_interval, Duration::ZERO)
+        }
+    }
+
+    /// Whether another Draw may go out now.
+    pub fn may_draw(&self) -> bool {
+        self.max_ahead
+            .is_none_or(|max| self.requested - self.answered < max)
+    }
+
+    /// A new engine owes nothing for the Draws the old one was sent.
+    pub fn engine_restarted(&mut self) {
+        self.answered = self.requested;
+        self.awaiting_frame_since = None;
     }
 
     /// Time left until the next paint is allowed, or `None` if it may
@@ -140,6 +172,7 @@ impl PaintPacer {
 
     /// A frame came, drawn for the Draw with id `answers` or later.
     pub fn frame_arrived(&mut self, answers: u64) {
+        self.answered = self.answered.max(answers);
         if answers >= self.awaited {
             self.awaiting_frame_since = None;
         }
@@ -222,6 +255,53 @@ mod tests {
         pacer.frame_requested(t0);
         pacer.frame_requested(t0 + ms(30));
         assert_eq!(pacer.wait(t0 + ms(30)), Some(ms(20)));
+    }
+
+    #[test]
+    fn a_local_pacer_never_holds_a_draw() {
+        let mut pacer = PaintPacer::new(MIN, MAX_WAIT);
+        for _ in 0..100 {
+            pacer.frame_requested(Instant::now());
+        }
+        assert!(pacer.may_draw());
+    }
+
+    #[test]
+    fn a_remote_pacer_paints_without_waiting_for_the_frame() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::ahead(MIN, 3);
+        pacer.painted(t0);
+        pacer.frame_requested(t0);
+        assert_eq!(pacer.wait(t0 + ms(10)), Some(ms(6)));
+        assert_eq!(pacer.wait(t0 + MIN), None);
+    }
+
+    #[test]
+    fn a_remote_pacer_holds_draws_past_its_limit_until_a_frame_comes() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::ahead(MIN, 3);
+        let first = pacer.frame_requested(t0);
+        pacer.frame_requested(t0);
+        assert!(pacer.may_draw());
+        let third = pacer.frame_requested(t0);
+        assert!(!pacer.may_draw());
+        pacer.frame_arrived(first);
+        assert!(pacer.may_draw());
+        pacer.frame_requested(t0);
+        assert!(!pacer.may_draw());
+        pacer.frame_arrived(third);
+        assert!(pacer.may_draw(), "a frame answers the draws before it too");
+    }
+
+    #[test]
+    fn a_new_engine_owes_no_frames() {
+        let t0 = Instant::now();
+        let mut pacer = PaintPacer::ahead(MIN, 2);
+        pacer.frame_requested(t0);
+        pacer.frame_requested(t0);
+        assert!(!pacer.may_draw());
+        pacer.engine_restarted();
+        assert!(pacer.may_draw());
     }
 
     #[test]

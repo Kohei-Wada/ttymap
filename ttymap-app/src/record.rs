@@ -16,7 +16,7 @@ use compact_str::CompactString;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use serde::{Deserialize, Serialize};
-use ttymap_engine::ipc::{EngineCommand, PROTOCOL_VERSION};
+use ttymap_engine::ipc::{EngineCommand, Folders, PROTOCOL_VERSION};
 use ttymap_tui::grid::{Grid, Over};
 
 /// The format that holds the cells drawn over the map; files of format 1
@@ -330,17 +330,15 @@ impl Recorder {
             EngineCommand::Init {
                 version,
                 config,
-                cache_dir,
-                areas_dir,
+                folders,
                 width,
                 height,
                 theme,
-            } if cache_dir.is_some() || areas_dir.is_some() => {
+            } if *folders != Folders::default() => {
                 stripped = EngineCommand::Init {
                     version: *version,
                     config: config.clone(),
-                    cache_dir: None,
-                    areas_dir: None,
+                    folders: Folders::default(),
                     width: *width,
                     height: *height,
                     theme: *theme,
@@ -469,8 +467,10 @@ mod tests {
         recorder.write(&EngineCommand::Init {
             version: PROTOCOL_VERSION,
             config: Default::default(),
-            cache_dir: Some("/home/someone/.cache/ttymap".into()),
-            areas_dir: Some("/home/someone/.local/share/ttymap/areas".into()),
+            folders: Folders::Given {
+                cache: Some("/home/someone/.cache/ttymap".into()),
+                areas: Some("/home/someone/.local/share/ttymap/areas".into()),
+            },
             width: 4,
             height: 8,
             theme: Default::default(),
@@ -484,7 +484,10 @@ mod tests {
             [(
                 _,
                 EngineCommand::Init {
-                    cache_dir: None,
+                    folders: Folders::Given {
+                        cache: None,
+                        areas: None
+                    },
                     width: 4,
                     ..
                 }

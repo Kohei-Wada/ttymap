@@ -966,10 +966,11 @@ mod tests {
         }
     }
 
-    fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ttymap-area-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        dir
+    fn tmp(name: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(&format!("ttymap-area-{name}-"))
+            .tempdir()
+            .unwrap()
     }
 
     /// `map` z14 map tiles and `dem` z13 elevation tiles.
@@ -1036,18 +1037,24 @@ mod tests {
 
     #[test]
     fn a_large_area_takes_several_downloads() {
-        let tmp = tmp("count");
+        let dir = tmp("count");
         let plan = super::super::plan(&Bounds {
             west: 139.56,
             south: 35.52,
             east: 139.92,
             north: 35.82,
         });
-        let c = count(&plan, &tmp, None, TileSource::OpenFreeMap, false);
+        let c = count(&plan, dir.path(), None, TileSource::OpenFreeMap, false);
         assert_eq!(c.tiles, plan.vector.len() + plan.dem.len());
         assert_eq!(c.fetch, c.tiles);
         assert!(c.parts >= 2 && c.by_bytes, "{c:?}");
-        let small = count(&tiles(10, 0), &tmp, None, TileSource::OpenFreeMap, false);
+        let small = count(
+            &tiles(10, 0),
+            dir.path(),
+            None,
+            TileSource::OpenFreeMap,
+            false,
+        );
         assert_eq!(small.parts, 1);
     }
 
@@ -1056,12 +1063,13 @@ mod tests {
         let served = Arc::new(Served::default());
         let url = serve(&served);
         served.size.store(1 << 20, Ordering::Relaxed);
-        let (area, plan) = (tmp("bytes"), tiles(100, 40));
+        let dir = tmp("bytes");
+        let (area, plan) = (dir.path(), tiles(100, 40));
         let mut downloads = 0;
         let mut earlier = HashSet::new();
         loop {
             let from = served.paths.lock().unwrap().len();
-            let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+            let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
             downloads += 1;
             let asked: HashSet<String> = served.paths.lock().unwrap()[from..]
                 .iter()
@@ -1082,14 +1090,14 @@ mod tests {
         }
         assert_eq!(downloads, 3);
         assert_eq!(tiles_asked(&served), 140);
-        assert_eq!(files(&area), 140);
+        assert_eq!(files(area), 140);
         assert!(served.most_in_flight.load(Ordering::SeqCst) <= WORKERS);
         let agents = served.agents.lock().unwrap();
         assert!(
             agents.iter().all(|a| a.starts_with("ttymap/")),
             "{agents:?}"
         );
-        assert!(read_meta(&area).unwrap().complete);
+        assert!(read_meta(area).unwrap().complete);
     }
 
     #[test]
@@ -1097,11 +1105,12 @@ mod tests {
         let served = Arc::new(Served::default());
         let url = serve(&served);
         served.size.store(10, Ordering::Relaxed);
-        let (area, plan) = (tmp("tiles"), tiles(3_100, 0));
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let dir = tmp("tiles");
+        let (area, plan) = (dir.path(), tiles(3_100, 0));
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::PartDone);
         assert_eq!(tiles_asked(&served), MAX_TILES);
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
         assert_eq!(tiles_asked(&served), 3_100);
     }
@@ -1112,8 +1121,9 @@ mod tests {
         let url = serve(&served);
         served.size.store(100, Ordering::Relaxed);
         served.delay_ms.store(20, Ordering::Relaxed);
-        let (area, plan) = (tmp("stop"), tiles(80, 0));
-        let d = start_with(job(&area, &plan, false), servers(&url)).unwrap();
+        let dir = tmp("stop");
+        let (area, plan) = (dir.path(), tiles(80, 0));
+        let d = start_with(job(area, &plan, false), servers(&url)).unwrap();
         while d.progress().done < 10 {
             thread::sleep(Duration::from_millis(5));
         }
@@ -1121,9 +1131,9 @@ mod tests {
         let p = finish(&d);
         assert_eq!(p.state, State::Cancelled);
         assert!(p.done < 80 && !area.join(LOCK).exists());
-        assert!(!read_meta(&area).unwrap().complete);
+        assert!(!read_meta(area).unwrap().complete);
         served.delay_ms.store(0, Ordering::Relaxed);
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
         assert_eq!(tiles_asked(&served), 80);
     }
@@ -1133,7 +1143,8 @@ mod tests {
         let served = Arc::new(Served::default());
         let url = serve(&served);
         served.size.store(100, Ordering::Relaxed);
-        let (area, plan) = (tmp("crash"), tiles(30, 0));
+        let dir = tmp("crash");
+        let (area, plan) = (dir.path(), tiles(30, 0));
         // What a ttymap killed halfway leaves: ten tiles and its lock,
         // with no process named in it.
         for key in &plan.vector[..10] {
@@ -1144,7 +1155,7 @@ mod tests {
             .unwrap();
         }
         fs::write(area.join(LOCK), "").unwrap();
-        let err = start_with(job(&area, &plan, false), servers(&url)).err();
+        let err = start_with(job(area, &plan, false), servers(&url)).err();
         assert!(err.is_some_and(|e| e.contains("another download")));
         let old = SystemTime::now() - Duration::from_secs(120);
         fs::File::options()
@@ -1153,7 +1164,7 @@ mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
         assert_eq!(tiles_asked(&served), 20);
     }
@@ -1161,15 +1172,16 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn the_lock_of_a_process_gone_is_taken_at_once() {
-        let area = tmp("gone");
-        fs::create_dir_all(&area).unwrap();
+        let dir = tmp("gone");
+        let area = dir.path();
+        fs::create_dir_all(area).unwrap();
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();
         fs::write(area.join(LOCK), pid.to_string()).unwrap();
-        assert!(!super::super::locked(&area));
+        assert!(!super::super::locked(area));
         fs::write(area.join(LOCK), std::process::id().to_string()).unwrap();
-        assert!(super::super::locked(&area));
+        assert!(super::super::locked(area));
     }
 
     #[test]
@@ -1178,16 +1190,17 @@ mod tests {
         let url = serve(&served);
         served.size.store(100, Ordering::Relaxed);
         served.new_build_after.store(0, Ordering::Relaxed);
-        let (area, plan) = (tmp("offline"), tiles(40, 20));
+        let dir = tmp("offline");
+        let (area, plan) = (dir.path(), tiles(40, 20));
         served.down.store(true, Ordering::Relaxed);
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Failed);
         assert!(p.message.contains("can't be reached"), "{p:?}");
         assert!(!area.join(LOCK).exists());
         // Elevation needs no TileJSON: it fails tile by tile, said once.
         let p = finish(
             &start_with(
-                job(&tmp("offline-dem"), &tiles(0, 20), false),
+                job(tmp("offline-dem").path(), &tiles(0, 20), false),
                 servers(&url),
             )
             .unwrap(),
@@ -1196,9 +1209,9 @@ mod tests {
         assert!(p.message.starts_with("8 tiles failed in a row: "), "{p:?}");
         assert_eq!(p.message.matches("network").count(), 1, "{p:?}");
         served.down.store(false, Ordering::Relaxed);
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done, "{p:?}");
-        assert_eq!(files(&area), 60);
+        assert_eq!(files(area), 60);
     }
 
     #[test]
@@ -1211,7 +1224,8 @@ mod tests {
         let served = Arc::new(Served::default());
         let url = serve(&served);
         served.size.store(100, Ordering::Relaxed);
-        let root = tmp("answers");
+        let dir = tmp("answers");
+        let root = dir.path();
         let area = root.join("a");
         let plan = tiles(4, 2);
         let (empty, broken, spoilt) = (&plan.vector[1], &plan.vector[2], &plan.vector[3]);
@@ -1269,7 +1283,7 @@ mod tests {
             let tile = read_newest(&dirs, key);
             assert_eq!(tile.is_some(), key != broken, "{key}");
         }
-        let dem = DemFetcher::reading(Areas::open(root.clone()));
+        let dem = DemFetcher::reading(Areas::open(root.to_path_buf()));
         assert!(matches!(dem.fetch(elevation), Ok(Some(_))));
         assert!(matches!(dem.fetch(no_elevation), Ok(None)));
         let mut after = Vec::new();
@@ -1289,7 +1303,6 @@ mod tests {
             .collect();
         assert_eq!(asked, HashSet::from([path(broken), path(spoilt)]));
         assert!(read_newest(&dirs, broken).is_some() && read_newest(&dirs, spoilt).is_some());
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1297,11 +1310,12 @@ mod tests {
         let served = Arc::new(Served::default());
         let url = serve(&served);
         served.size.store(100, Ordering::Relaxed);
-        let (area, plan) = (tmp("disk"), tiles(20, 0));
+        let dir = tmp("disk");
+        let (area, plan) = (dir.path(), tiles(20, 0));
         fs::create_dir_all(area.join("openfreemap")).unwrap();
         // Where the tiles go, a file: every write fails, as on a full disk.
         fs::write(area.join("openfreemap/b1"), "").unwrap();
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Failed);
         assert!(p.message.starts_with("writing "), "{p:?}");
         assert!(served.requests.load(Ordering::SeqCst) <= WORKERS * 2);
@@ -1314,9 +1328,10 @@ mod tests {
         let url = serve(&served);
         served.size.store(100, Ordering::Relaxed);
         served.delay_ms.store(10, Ordering::Relaxed);
-        let (area, plan) = (tmp("two"), tiles(40, 0));
-        let d = start_with(job(&area, &plan, false), servers(&url)).unwrap();
-        let err = start_with(job(&area, &plan, false), servers(&url)).err();
+        let dir = tmp("two");
+        let (area, plan) = (dir.path(), tiles(40, 0));
+        let d = start_with(job(area, &plan, false), servers(&url)).unwrap();
+        let err = start_with(job(area, &plan, false), servers(&url)).err();
         assert!(err.is_some_and(|e| e.contains("another download")));
         let id = area.file_name().unwrap().to_str().unwrap();
         assert!(
@@ -1333,15 +1348,16 @@ mod tests {
         let url = serve(&served);
         served.size.store(100, Ordering::Relaxed);
         served.new_build_after.store(10, Ordering::Relaxed);
-        let (area, plan) = (tmp("build"), tiles(40, 0));
-        let p = finish(&start_with(job(&area, &plan, false), servers(&url)).unwrap());
+        let dir = tmp("build");
+        let (area, plan) = (dir.path(), tiles(40, 0));
+        let p = finish(&start_with(job(area, &plan, false), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
         assert_eq!(
             files(&area.join("openfreemap/b1")),
             40,
             "one build in one area"
         );
-        let p = finish(&start_with(job(&area, &plan, true), servers(&url)).unwrap());
+        let p = finish(&start_with(job(area, &plan, true), servers(&url)).unwrap());
         assert_eq!(p.state, State::Done);
         assert_eq!(files(&area.join("openfreemap/b2")), 40);
         assert!(!area.join("openfreemap/b1").exists());

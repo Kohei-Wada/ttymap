@@ -153,6 +153,10 @@ pub struct RuntimeConfig {
     /// and attribution. Disable with `--no-ui` or
     /// `ttymap.opt.runtime.show_ui = false` for a bare map.
     pub show_ui: bool,
+    /// The program that starts the engine, as words, run without a
+    /// shell: `ttymap.opt.runtime.engine_command`. `None` starts this
+    /// binary's own `engine-worker`.
+    pub engine_command: Option<Vec<String>>,
 }
 
 impl Default for RuntimeConfig {
@@ -162,6 +166,7 @@ impl Default for RuntimeConfig {
             overlay_redraw_ms: 100,
             window_width: 40,
             show_ui: true,
+            engine_command: None,
         }
     }
 }

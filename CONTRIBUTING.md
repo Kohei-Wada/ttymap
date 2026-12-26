@@ -51,7 +51,8 @@ cargo test --workspace --all-targets
 
 CI runs these three on Linux, macOS and Windows. Rust 2024 edition;
 the build compiles the tile protobuf with `protox`, so no system
-`protoc` is needed.
+`protoc` is needed. CI also runs `nix develop -c cargo machete`, which
+fails on a dependency no crate uses.
 
 `nix develop -c make lua-lint` checks the Lua in `runtime/` and `plugins/`:
 its form (StyLua, `stylua runtime plugins` fixes it), luacheck and the types

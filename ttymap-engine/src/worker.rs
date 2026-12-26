@@ -6,10 +6,11 @@
 //! engine that talks to its parent over stdin/stdout ([`crate::ipc`]).
 
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 use crate::ipc::{
-    EngineCommand, EngineEvent, Trim, read_frame, read_message, refuse_init, write_message,
+    EngineCommand, EngineEvent, Folders, Trim, read_frame, read_message, refuse_init, write_message,
 };
 use crate::map::Engine;
 use crate::map::render::frame::MapFrame;
@@ -29,13 +30,21 @@ impl From<EngineEvent> for Outbound {
     }
 }
 
+/// The folders of the machine the worker runs on, for an `Init` that
+/// asks for [`Folders::Own`]: the tile-cache root and the saved areas.
+#[derive(Debug, Clone, Default)]
+pub struct OwnFolders {
+    pub cache: Option<PathBuf>,
+    pub areas: Option<PathBuf>,
+}
+
 /// Worker-role entry point. Reads `EngineCommand`s from stdin and
 /// emits `EngineEvent`s on stdout until the parent closes the pipe
 /// (EOF) or sends [`EngineCommand::Shutdown`]. Never returns.
 ///
 /// All event writes funnel through one writer thread + an mpsc
 /// channel so the render thread's frame sink and the command loop don't contend on stdout.
-pub fn run_as_subprocess() -> ! {
+pub fn run_as_subprocess(own: OwnFolders) -> ! {
     let stdin = io::stdin();
     let mut reader = io::BufReader::new(stdin.lock());
 
@@ -58,7 +67,7 @@ pub fn run_as_subprocess() -> ! {
         }
     };
 
-    let exit_code = command_loop(&mut reader, event_tx);
+    let exit_code = command_loop(&mut reader, event_tx, own);
 
     // Dropping the last event_tx clone closes the channel; writer drains.
     let _ = writer_handle.join();
@@ -103,7 +112,7 @@ fn writer_loop(rx: mpsc::Receiver<Outbound>) {
 
 /// Main command-dispatch loop. Returns the exit code when the engine
 /// fails to start; once it is running, exits the process itself.
-fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i32 {
+fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>, own: OwnFolders) -> i32 {
     // Init handshake. First message must be Init (or Shutdown for a
     // bare-bones spawn-and-exit smoke test).
     let frame = match read_frame(reader) {
@@ -123,16 +132,15 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             return 1;
         }
     };
-    let (config, cache_dir, areas_dir, width, height, theme) = match cmd {
+    let (config, folders, width, height, theme) = match cmd {
         EngineCommand::Init {
             version: _,
             config,
-            cache_dir,
-            areas_dir,
+            folders,
             width,
             height,
             theme,
-        } => (config, cache_dir, areas_dir, width, height, theme),
+        } => (config, folders, width, height, theme),
         EngineCommand::Shutdown => return 0,
         _ => {
             let _ = event_tx.send(Outbound::from(EngineEvent::Error(
@@ -163,6 +171,10 @@ fn command_loop<R: Read>(reader: &mut R, event_tx: mpsc::Sender<Outbound>) -> i3
             "render thread panicked: {msg}"
         ))));
         let _ = panic_tx.send(Outbound::Exit(101));
+    };
+    let (cache_dir, areas_dir) = match folders {
+        Folders::Given { cache, areas } => (cache, areas),
+        Folders::Own { cache } => (own.cache.filter(|_| cache), own.areas),
     };
     log::info!("canvas size: {}x{}", width, height);
     let engine = match Engine::new(

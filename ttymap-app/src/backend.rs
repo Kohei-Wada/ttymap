@@ -8,7 +8,11 @@
 //! `draw`; every other call is delegated unchanged. It also skips
 //! unchanged cells along a row with a short relative move instead of
 //! an absolute one, as long as it knows where the cursor stands.
+//! Cells of one look (colors and attributes) go out together, each
+//! look's codes once, as a map has few looks and they change from cell
+//! to cell; the frame's synchronized update shows them all at once.
 
+use std::collections::HashMap;
 use std::io::{self, Write};
 
 use crossterm::queue;
@@ -49,7 +53,38 @@ impl<W: Write> Backend for SgrDiffBackend<W> {
         // Where the terminal's cursor is, if the last symbol printed is
         // one whose width is certain.
         let mut cursor: Option<Position> = None;
-        for (x, y, cell) in content {
+        let mut looks = HashMap::new();
+        let mut last = None;
+        let mut counts = Vec::new();
+        let marked: Vec<_> = content
+            .map(|(x, y, cell)| {
+                let look = (cell.fg, cell.bg, cell.underline_color, cell.modifier);
+                let k = match last {
+                    Some((l, k)) if l == look => k,
+                    _ => {
+                        let n = looks.len();
+                        *looks.entry(look).or_insert(n)
+                    }
+                };
+                last = Some((look, k));
+                if k == counts.len() {
+                    counts.push(0);
+                }
+                counts[k] += 1;
+                (k, x, y, cell)
+            })
+            .collect();
+        // Where each look's cells start, kept in their order, row by row.
+        let mut at: Vec<usize> = counts
+            .iter()
+            .scan(0, |sum, &n| Some(std::mem::replace(sum, *sum + n)))
+            .collect();
+        let mut cells = vec![None; marked.len()];
+        for (k, x, y, cell) in marked {
+            cells[at[k]] = Some((x, y, cell));
+            at[k] += 1;
+        }
+        for (x, y, cell) in cells.into_iter().flatten() {
             match cursor {
                 Some(p) if p.y == y && p.x == x => {}
                 Some(p) if p.y == y && p.x < x => {
@@ -317,46 +352,73 @@ mod tests {
         assert!(ours.ends_with("\x1b[0m"));
     }
 
-    /// Replays an SGR stream and returns, per printed cell, the fg / bg /
-    /// other-attribute state the terminal would be in.
-    fn replay(out: &str) -> Vec<(String, String, Vec<String>)> {
-        let (mut fg, mut bg, mut attrs) = (String::new(), String::new(), Vec::<String>::new());
-        let mut cells = Vec::new();
+    /// What a terminal shows at each cell it was sent: the symbol, the
+    /// fg and bg codes, and the attributes in effect, read by following
+    /// the cursor through moves and printed symbols.
+    type Screen = std::collections::BTreeMap<(u16, u16), (String, String, String, Vec<u16>)>;
+
+    fn replay(out: &str) -> Screen {
+        let (mut fg, mut bg, mut attrs) = (String::new(), String::new(), Vec::<u16>::new());
+        let (mut x, mut y) = (0u16, 0u16);
+        let mut screen = Screen::new();
         let mut rest = out;
         while let Some(c) = rest.chars().next() {
             if let Some(seq) = rest.strip_prefix("\x1b[") {
                 let end = seq.find(|c: char| c.is_ascii_alphabetic()).unwrap();
-                if &seq[end..=end] == "m" {
-                    let ps: Vec<&str> = seq[..end].split(';').collect();
-                    let mut k = 0;
-                    while k < ps.len() {
-                        let n = match ps.get(k + 1) {
-                            Some(&"5") => 3,
-                            Some(&"2") => 5,
-                            _ => 1,
-                        };
-                        match ps[k] {
-                            "38" => fg = ps[k..k + n].join(";"),
-                            "48" => bg = ps[k..k + n].join(";"),
-                            "39" => fg.clear(),
-                            "49" => bg.clear(),
-                            "0" => {
-                                fg.clear();
-                                bg.clear();
-                                attrs.clear();
+                let ps: Vec<&str> = seq[..end].split(';').collect();
+                let n = |k: usize| ps.get(k).and_then(|p| p.parse::<u16>().ok()).unwrap_or(1);
+                match &seq[end..=end] {
+                    "H" => (y, x) = (n(0) - 1, n(1) - 1),
+                    "C" => x += n(0),
+                    "m" => {
+                        let mut k = 0;
+                        while k < ps.len() {
+                            let len = match ps.get(k + 1) {
+                                Some(&"5") => 3,
+                                Some(&"2") => 5,
+                                _ => 1,
+                            };
+                            match ps[k] {
+                                "38" => fg = ps[k..k + len].join(";"),
+                                "48" => bg = ps[k..k + len].join(";"),
+                                "58" | "59" => {}
+                                "39" => fg.clear(),
+                                "49" => bg.clear(),
+                                "0" => {
+                                    fg.clear();
+                                    bg.clear();
+                                    attrs.clear();
+                                }
+                                a => {
+                                    let a: u16 = a.parse().unwrap();
+                                    match a {
+                                        22 => attrs.retain(|&b| b != 1 && b != 2),
+                                        21..=29 => attrs.retain(|&b| b != a - 20),
+                                        _ if !attrs.contains(&a) => attrs.push(a),
+                                        _ => {}
+                                    }
+                                    attrs.sort_unstable();
+                                }
                             }
-                            a => attrs.push(a.to_string()),
+                            k += if matches!(ps[k], "38" | "48" | "58") {
+                                len
+                            } else {
+                                1
+                            };
                         }
-                        k += if matches!(ps[k], "38" | "48") { n } else { 1 };
                     }
+                    other => panic!("unexpected sequence {other}"),
                 }
                 rest = &seq[end + 1..];
             } else {
-                cells.push((fg.clone(), bg.clone(), attrs.clone()));
+                let symbol = c.to_string();
+                let w = unicode_width::UnicodeWidthStr::width(symbol.as_str()) as u16;
+                screen.insert((y, x), (symbol, fg.clone(), bg.clone(), attrs.clone()));
+                x += w;
                 rest = &rest[c.len_utf8()..];
             }
         }
-        cells
+        screen
     }
 
     #[test]
@@ -389,5 +451,57 @@ mod tests {
         assert_eq!(replay(&ours).len(), cells.len());
         assert_eq!(replay(&ours), replay(&stock));
         assert!(ours.len() < stock.len());
+    }
+
+    #[test]
+    fn frames_of_many_looks_and_wide_symbols_show_as_stock_shows_them() {
+        let palette = [
+            Color::Reset,
+            Color::Indexed(236),
+            Color::Indexed(110),
+            Color::Rgb(40, 40, 60),
+            Color::Rgb(200, 180, 0),
+        ];
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize % n
+        };
+        for (w, h) in [(12, 4), (240, 67)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut frame = || {
+                let mut buf = Buffer::empty(area);
+                for y in 0..h {
+                    for x in 0..w {
+                        let symbol = ["⣿", "⡇", "a", " "][next(4)];
+                        let style = Style::new()
+                            .fg(palette[next(palette.len())])
+                            .bg(palette[next(palette.len())]);
+                        buf[(x, y)].set_symbol(symbol).set_style(style);
+                    }
+                }
+                for _ in 0..h {
+                    let (x, y) = (next(w as usize - 4) as u16, next(h as usize) as u16);
+                    buf.set_string(x, y, "東京", Style::new().fg(palette[next(palette.len())]));
+                }
+                buf
+            };
+            let (a, b) = (frame(), frame());
+            let (ours, stock) = (Shared::default(), Shared::default());
+            for (from, to) in [(&Buffer::empty(area), &a), (&a, &b)] {
+                SgrDiffBackend::new(ours.clone())
+                    .draw(from.diff(to).into_iter())
+                    .unwrap();
+                CrosstermBackend::new(stock.clone())
+                    .draw(from.diff(to).into_iter())
+                    .unwrap();
+            }
+            let (ours, stock) = (ours.text(), stock.text());
+            assert_eq!(replay(&ours), replay(&stock), "{w}x{h}");
+            assert!(replay(&ours).values().any(|c| c.0 == "東"));
+            assert!(ours.len() < stock.len(), "{w}x{h}");
+        }
     }
 }

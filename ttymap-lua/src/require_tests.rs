@@ -1,7 +1,7 @@
 //! How `require` finds plugins and libs: `package.path` over the
 //! runtime layers and the builtin searcher (`vm.rs`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mlua::Lua;
 
@@ -19,9 +19,9 @@ fn vm_over(layer: &Path) -> Vm {
 }
 
 /// A temp runtime layer with an empty `lua/plugin/`.
-fn temp_layer(unique: &str) -> PathBuf {
+fn temp_layer(unique: &str) -> tempfile::TempDir {
     let dir = temp_dir(unique);
-    std::fs::create_dir_all(dir.join("lua").join("plugin")).expect("mkdir lua/plugin");
+    std::fs::create_dir_all(dir.path().join("lua").join("plugin")).expect("mkdir lua/plugin");
     dir
 }
 
@@ -49,9 +49,10 @@ fn require_pushes_palette_entry_into_registry() {
     // executes the chunk via standard `package.path`; the
     // chunk's `register_*` calls push directly into the live
     // registry.
-    let layer = temp_layer("require-pushes-entry");
+    let layer_tmp = temp_layer("require-pushes-entry");
+    let layer = layer_tmp.path();
     write_plugin(
-        &layer,
+        layer,
         "demo.lua",
         r#"
         ttymap.on_tick(function(_map) end)
@@ -59,7 +60,7 @@ fn require_pushes_palette_entry_into_registry() {
         "#,
     );
 
-    let vm = vm_over(&layer);
+    let vm = vm_over(layer);
     vm.lua
         .load(r#"require "plugin.demo""#)
         .exec()
@@ -84,14 +85,15 @@ fn directory_plugin_is_required_via_init_lua() {
     // `<layer>/lua/plugin/wiki/init.lua` is the plugin entry;
     // user does `require "plugin.wiki"`. Mirrors a directory-
     // shaped bundled plugin (e.g. satellite/).
-    let layer = temp_layer("require-dir-plugin");
+    let layer_tmp = temp_layer("require-dir-plugin");
+    let layer = layer_tmp.path();
     write_plugin_dir(
-        &layer,
+        layer,
         "biggie",
         r#"ttymap.register_palette_command({ label = "biggie", invoke = function() return true end })"#,
     );
 
-    let vm = vm_over(&layer);
+    let vm = vm_over(layer);
     vm.lua
         .load(r#"require "plugin.biggie""#)
         .exec()
@@ -111,7 +113,8 @@ fn lib_require_does_not_register_anything() {
     // same way a plugin require does — there is no special
     // attribution path. The lib just returns a value; no
     // `register_*` calls fire, so the registry stays empty.
-    let layer = temp_layer("lib-require");
+    let layer_tmp = temp_layer("lib-require");
+    let layer = layer_tmp.path();
     std::fs::create_dir_all(layer.join("lua").join("ttymap")).expect("mkdir lua/ttymap");
     std::fs::write(
         layer.join("lua").join("ttymap").join("foo.lua"),
@@ -119,7 +122,7 @@ fn lib_require_does_not_register_anything() {
     )
     .expect("write lib");
 
-    let vm = vm_over(&layer);
+    let vm = vm_over(layer);
     let v: i64 = vm
         .lua
         .load(r#"return require("ttymap.foo").value"#)
@@ -136,14 +139,15 @@ fn requiring_same_plugin_twice_only_fires_once() {
     // the cached value without re-executing. So system + user
     // init.lua both doing the same require register exactly
     // one entry.
-    let layer = temp_layer("dedup");
+    let layer_tmp = temp_layer("dedup");
+    let layer = layer_tmp.path();
     write_plugin(
-        &layer,
+        layer,
         "demo.lua",
         r#"ttymap.register_palette_command({ label = "demo", invoke = function() return true end })"#,
     );
 
-    let vm = vm_over(&layer);
+    let vm = vm_over(layer);
     vm.lua
         .load(r#"require "plugin.demo"; require "plugin.demo""#)
         .exec()
@@ -164,7 +168,8 @@ fn submodule_require_resolves_as_plain_module() {
     // does — both are just Lua module requires now. The
     // submodule returns a value used by the parent plugin's
     // `register_palette_command` call.
-    let layer = temp_layer("submodule");
+    let layer_tmp = temp_layer("submodule");
+    let layer = layer_tmp.path();
     let tour_dir = layer.join("lua").join("plugin").join("tour");
     std::fs::create_dir_all(tour_dir.join("routes")).expect("mkdir routes");
     std::fs::write(
@@ -184,7 +189,7 @@ fn submodule_require_resolves_as_plain_module() {
     )
     .expect("write tour/init.lua");
 
-    let vm = vm_over(&layer);
+    let vm = vm_over(layer);
     vm.lua
         .load(r#"require "plugin.tour""#)
         .exec()
@@ -200,7 +205,8 @@ fn package_path_extension_lets_require_find_siblings() {
     // `package.path` at it, then `require "helper"` from a
     // plain Lua chunk. The require must resolve to the file
     // we wrote — proves the extension is wired.
-    let dir = temp_dir("pkgpath-helper");
+    let tmp = temp_dir("pkgpath-helper");
+    let dir = tmp.path();
     std::fs::write(
         dir.join("helper.lua"),
         "return { greet = function(name) return 'hi ' .. name end }",
@@ -208,7 +214,7 @@ fn package_path_extension_lets_require_find_siblings() {
     .unwrap();
 
     let lua = Lua::new();
-    prepend_package_path(&lua, &dir);
+    prepend_package_path(&lua, dir);
     let greeting: String = lua
         .load(r#"return require("helper").greet("world")"#)
         .eval()
@@ -221,8 +227,10 @@ fn higher_priority_layer_shadows_lower_through_package_path() {
     // Mirrors new_lua: builtin searcher appended, then package.path
     // extended. The stdlib package.path searcher runs first, so it
     // decides which layer wins.
-    let high = temp_layer("pkgpath-order-high");
-    let low = temp_layer("pkgpath-order-low");
+    let high_tmp = temp_layer("pkgpath-order-high");
+    let high = high_tmp.path();
+    let low_tmp = temp_layer("pkgpath-order-low");
+    let low = low_tmp.path();
     for (layer, tag) in [(&high, "high"), (&low, "low")] {
         std::fs::create_dir_all(layer.join("lua")).expect("mkdir lua");
         std::fs::write(
@@ -235,7 +243,7 @@ fn higher_priority_layer_shadows_lower_through_package_path() {
     crate::runtimepath::ensure_runtime_path_for_tests();
     let lua = Lua::new();
     install_builtin_searcher(&lua).expect("install searcher");
-    extend_package_path(&lua, &[high, low]);
+    extend_package_path(&lua, &[high.to_path_buf(), low.to_path_buf()]);
     let got: String = lua
         .load(r#"return require("shadowed")"#)
         .eval()
@@ -276,9 +284,10 @@ fn package_path_unchanged_for_unrelated_modules() {
     // (system Lua paths, mlua's defaults) stay reachable, so
     // a `require "doesnotexist"` still produces the standard
     // "module not found" error rather than something exotic.
-    let dir = temp_dir("pkgpath-passthrough");
+    let tmp = temp_dir("pkgpath-passthrough");
+    let dir = tmp.path();
     let lua = Lua::new();
-    prepend_package_path(&lua, &dir);
+    prepend_package_path(&lua, dir);
     let res: mlua::Result<i64> = lua.load(r#"return require("doesnotexist")"#).eval();
     assert!(res.is_err(), "non-existent require should still error");
 }
@@ -291,7 +300,8 @@ fn package_path_unchanged_for_unrelated_modules() {
 /// and the plugin sees the mutation when it loads later.
 #[test]
 fn init_lua_can_seed_config_for_a_plugin_via_require() {
-    let layer = temp_layer("init-seeds-plugin-config");
+    let layer_tmp = temp_layer("init-seeds-plugin-config");
+    let layer = layer_tmp.path();
     std::fs::create_dir_all(layer.join("lua").join("ttymap")).expect("mkdir lua/ttymap");
     std::fs::write(
         layer.join("lua").join("ttymap").join("myplug.lua"),
@@ -299,7 +309,7 @@ fn init_lua_can_seed_config_for_a_plugin_via_require() {
     )
     .expect("write lib");
     write_plugin(
-        &layer,
+        layer,
         "myplug.lua",
         r#"
         local cfg = require "ttymap.myplug"
@@ -310,7 +320,7 @@ fn init_lua_can_seed_config_for_a_plugin_via_require() {
         "#,
     );
 
-    let vm = vm_over(&layer);
+    let vm = vm_over(layer);
     // init.lua-style pre-pass: mutate the lib's table BEFORE the
     // plugin requires it. Lua's module cache makes the plugin's
     // `require "ttymap.myplug"` return the same table.
@@ -345,10 +355,11 @@ fn init_lua_can_seed_config_for_a_plugin_via_require() {
 /// (or the user's HOME).
 #[test]
 fn user_init_lua_runs_after_bundled_plugin_set() {
-    let layer = temp_layer("user-after-bundled");
+    let layer_tmp = temp_layer("user-after-bundled");
+    let layer = layer_tmp.path();
     // Bundled plugin.
     write_plugin(
-        &layer,
+        layer,
         "alpha.lua",
         r#"ttymap.register_palette_command({ label = "alpha", invoke = function() return true end })"#,
     );
@@ -356,7 +367,7 @@ fn user_init_lua_runs_after_bundled_plugin_set() {
     // production would put this under
     // `~/.config/ttymap/lua/plugin/`).
     write_plugin(
-        &layer,
+        layer,
         "user_beta.lua",
         r#"ttymap.register_palette_command({ label = "user-beta", invoke = function() return true end })"#,
     );
@@ -371,7 +382,7 @@ fn user_init_lua_runs_after_bundled_plugin_set() {
     )
     .expect("write bundled init.lua");
 
-    let vm = vm_over(&layer);
+    let vm = vm_over(layer);
 
     // Stub `ttymap.user_config.load()`: simulates a user
     // init.lua. At the point it runs, the bundled plugin's

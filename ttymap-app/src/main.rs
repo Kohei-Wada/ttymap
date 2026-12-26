@@ -1,7 +1,7 @@
 use clap::{CommandFactory, Parser};
 use ttymap_app::app::App;
 use ttymap_app::app::frame_timer::FrameTimer;
-use ttymap_app::engine_handle::EngineHandle;
+use ttymap_app::engine_handle::{EngineHandle, EnginePlace};
 use ttymap_app::input::thread::InputHandle;
 use ttymap_cli::Command as Subcommand;
 use ttymap_config::{AppDirs, Config, Flags};
@@ -128,15 +128,16 @@ fn main() {
 
     // Engine-worker is the headless subprocess role. It owns tile
     // cache + render thread + MapState; it doesn't load Lua and
-    // needs XDG paths only for the log file (cache_dir comes via the
-    // parent's Init message). Dispatch early so a missing / unresolvable runtime
+    // needs XDG paths only for the log file and for an Init that asks
+    // for its own folders. Dispatch early so a missing / unresolvable runtime
     // never blocks the worker from booting.
     if matches!(cli.command, Some(Command::Cli(Subcommand::EngineWorker))) {
+        let dirs = AppDirs::resolve();
         // stderr is the TUI's screen, so a failed init just leaves the worker unlogged.
         if let Some(level) = cli.log.as_deref() {
-            let _ = ttymap_app::logging::init_worker(level, AppDirs::resolve().as_ref());
+            let _ = ttymap_app::logging::init_worker(level, dirs.as_ref());
         }
-        ttymap_engine::run_as_subprocess();
+        ttymap_engine::run_as_subprocess(ttymap_cli::own_folders(dirs.as_ref()));
     }
 
     // The control client needs neither the Lua runtime nor the XDG dirs.
@@ -380,12 +381,19 @@ fn start_engine(
         })
         .transpose()?;
     let areas_dir = config.dirs.as_ref().map(ttymap_config::AppDirs::areas);
-    let map = EngineHandle::spawn(
-        &config.engine,
-        ttymap_app::engine_handle::EngineDirs {
+    let place = match &config.runtime.engine_command {
+        Some(words) => EnginePlace::Command {
+            words: words.clone(),
+            cache: config.engine.cache.tiles,
+        },
+        None => EnginePlace::Here(ttymap_app::engine_handle::EngineDirs {
             cache: cache_dir,
             areas: areas_dir,
-        },
+        }),
+    };
+    let map = EngineHandle::spawn(
+        &config.engine,
+        place,
         width,
         height,
         theme_id,

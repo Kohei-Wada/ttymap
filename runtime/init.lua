@@ -68,6 +68,7 @@ ttymap.opt.runtime.poll_timeout_ms = 50 -- Main loop wake interval (20 Hz).
 ttymap.opt.runtime.overlay_redraw_ms = 100 -- Min interval between overlay-driven redraws (10 Hz).
 ttymap.opt.runtime.show_ui = true -- Show border + bundled info/scale/compass/minimap/attribution chrome.
 ttymap.opt.runtime.window_width = 40 -- Width of a left or right window, in columns.
+ttymap.opt.runtime.engine_command = nil -- Start the engine elsewhere, e.g. { "ssh", "-T", "host", "ttymap", "engine-worker" }; nil → here
 
 ------------------------------------------------------------
 -- 2. Default keybindings. nvim-style: the defaults are ordinary

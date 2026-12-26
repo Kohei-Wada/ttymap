@@ -1168,7 +1168,13 @@ fn quad_test(cam: &Camera, corners: &[[f32; 2]; 4], far: f32, lo: f32, hi: f32) 
 /// Whether everything from `lo` to `hi` metres over a ground quad lies
 /// outside one side of the view, before its near plane or past `far`
 /// metres of depth.
-fn box_outside(cam: &Camera, corners: &[[f32; 2]; 4], lo: f32, hi: f32, far: f32) -> bool {
+pub(super) fn box_outside(
+    cam: &Camera,
+    corners: &[[f32; 2]; 4],
+    lo: f32,
+    hi: f32,
+    far: f32,
+) -> bool {
     let [side, up, down] = cam.spread();
     let near = cam.near();
     let mut out = [true; 6];

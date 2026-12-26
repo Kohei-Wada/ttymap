@@ -115,13 +115,15 @@ jobs:
           command: check all
 
   # Spelling over the whole repository; Markdown form and page length over
-  # the docs. The tools come from the flake's dev shell, pinned by flake.lock.
+  # the docs; dependencies no crate uses. The tools come from the flake's
+  # dev shell, pinned by flake.lock.
   docs-lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v32
       - run: nix develop -c make docs-lint
+      - run: nix develop -c cargo machete
 
   # Form, lint and types of the bundled Lua, with the dev shell's tools.
   lua-lint:

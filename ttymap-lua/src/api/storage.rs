@@ -169,31 +169,19 @@ fn validate_segment(s: &str, what: &str) -> mlua::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    /// Returns a fresh empty temp dir for the current test. We don't
-    /// pull `tempfile` in just for this — the codebase already uses
-    /// `std::env::temp_dir()` for similar tests in `lua/mod.rs`.
-    fn fresh_root(label: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("ttymap-storage-test-{label}-{pid}-{n}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        dir
+    fn fresh_root(label: &str) -> tempfile::TempDir {
+        crate::test_support::temp_dir(&format!("storage-{label}"))
     }
 
-    fn install(lua: &mlua::Lua, root: PathBuf) {
+    fn install(lua: &mlua::Lua, root: &tempfile::TempDir) {
         lua.globals()
             .set(
                 "storage",
                 crate::api::ns::Namespace::build(
                     lua,
                     "storage",
-                    HostStorage::with_root(root),
+                    HostStorage::with_root(root.path().to_path_buf()),
                     HostStorage::add_methods,
                 )
                 .unwrap(),
@@ -205,7 +193,7 @@ mod tests {
     fn set_then_get_round_trips() {
         let root = fresh_root("rt");
         let lua = mlua::Lua::new();
-        install(&lua, root);
+        install(&lua, &root);
 
         lua.load(
             r#"
@@ -227,7 +215,7 @@ mod tests {
     fn missing_key_returns_default() {
         let root = fresh_root("default");
         let lua = mlua::Lua::new();
-        install(&lua, root);
+        install(&lua, &root);
 
         lua.load(
             r#"
@@ -244,7 +232,7 @@ mod tests {
     fn namespaces_are_isolated() {
         let root = fresh_root("isolated");
         let lua = mlua::Lua::new();
-        install(&lua, root);
+        install(&lua, &root);
 
         lua.load(
             r#"
@@ -264,12 +252,12 @@ mod tests {
     fn corrupt_file_returns_default_and_warns() {
         let root = fresh_root("corrupt");
         // Write garbage directly so :get has something invalid to chew on.
-        let dir = root.join("plugin");
+        let dir = root.path().join("plugin");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("k.json"), "{not valid json").unwrap();
 
         let lua = mlua::Lua::new();
-        install(&lua, root);
+        install(&lua, &root);
 
         lua.load(
             r#"
@@ -286,7 +274,7 @@ mod tests {
     fn delete_is_idempotent() {
         let root = fresh_root("delete");
         let lua = mlua::Lua::new();
-        install(&lua, root);
+        install(&lua, &root);
 
         lua.load(
             r#"
@@ -306,7 +294,7 @@ mod tests {
     fn invalid_namespace_or_key_rejected() {
         let root = fresh_root("invalid");
         let lua = mlua::Lua::new();
-        install(&lua, root);
+        install(&lua, &root);
 
         // Path-traversal attempt — must error.
         let err = lua
@@ -339,7 +327,7 @@ mod tests {
         // absence is a function of std::fs::rename never running.)
         let root = fresh_root("badvalue");
         let lua = mlua::Lua::new();
-        install(&lua, root);
+        install(&lua, &root);
 
         let err = lua
             .load(
@@ -360,7 +348,7 @@ mod tests {
     fn atomic_write_does_not_leave_temp_file_on_success() {
         let root = fresh_root("atomic");
         let lua = mlua::Lua::new();
-        install(&lua, root.clone());
+        install(&lua, &root);
 
         lua.load(
             r#"
@@ -371,7 +359,7 @@ mod tests {
         .exec()
         .unwrap();
 
-        let dir = root.join("plugin");
+        let dir = root.path().join("plugin");
         let entries: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|r| r.unwrap().file_name().into_string().unwrap())

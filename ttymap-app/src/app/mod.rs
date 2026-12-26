@@ -138,6 +138,9 @@ pub struct App {
 const MIN_PAINT_INTERVAL: Duration = Duration::from_micros(16_667);
 /// Longest a paint waits for a requested map frame that never comes.
 const MAX_FRAME_WAIT: Duration = Duration::from_millis(50);
+/// Most Draws an engine started by `engine_command` may owe frames for:
+/// enough for 60 frames a second through a 100 ms round trip.
+const DRAWS_AHEAD: u64 = 8;
 /// Longest time one camera step covers, so a stall doesn't jump the view.
 const MAX_CAMERA_STEP: Duration = Duration::from_millis(100);
 
@@ -215,7 +218,11 @@ impl App {
             pending_events: Vec::new(),
             bus,
             poll_timeout: Duration::from_millis(config.runtime.poll_timeout_ms),
-            paint_pacer: PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT),
+            paint_pacer: if config.runtime.engine_command.is_some() {
+                PaintPacer::ahead(MIN_PAINT_INTERVAL, DRAWS_AHEAD)
+            } else {
+                PaintPacer::new(MIN_PAINT_INTERVAL, MAX_FRAME_WAIT)
+            },
             stepped_at: None,
             drawn_for: 0.0,
             frame_draw: 0,
@@ -629,6 +636,7 @@ impl App {
         let (width, height) = ttymap_engine::map::render::canvas_size(self.size.0, self.size.1);
         match self.map.restart(width, height, self.theme_id) {
             Ok(()) => {
+                self.paint_pacer.engine_restarted();
                 self.lua.resend_objects();
                 if let Some(sky) = self.sky {
                     self.map.set_sky(sky);
@@ -676,9 +684,10 @@ impl App {
     /// Ask for a `Draw` of the view as it is now. It goes at once, unless
     /// a plugin animates: then the camera's steps and the tick's changes
     /// go together in one `Draw` at the paint's end, and a command sends
-    /// its own at once.
+    /// its own at once; or unless a far engine owes too many frames: then
+    /// the paint after a frame comes sends it.
     fn request_map_redraw(&mut self) {
-        if self.lua.animating() {
+        if self.lua.animating() || !self.paint_pacer.may_draw() {
             self.draw_due = true;
             self.sync_view();
         } else {
@@ -687,7 +696,7 @@ impl App {
     }
 
     fn flush_draw(&mut self) {
-        if self.draw_due {
+        if self.draw_due && self.paint_pacer.may_draw() {
             self.send_draw(DrawMode::Hurry);
         }
     }
@@ -1063,6 +1072,57 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_remote_engine_has_a_few_draws_in_flight_at_most() {
+        let drift = r#"ttymap.opt.runtime.engine_command = { "ssh", "far", "ttymap", "engine-worker" }
+        ttymap.on_tick(function()
+            local cam = ttymap.map.camera()
+            ttymap.map.set_camera{ lon = cam.lon + 1, lat = cam.lat }
+        end)"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(drift, engine);
+        let mut terminal = terminal();
+        let mut sent = Vec::new();
+        for _ in 0..DRAWS_AHEAD + 5 {
+            app.paint(&mut terminal).unwrap();
+            sent.extend(commands.try_iter().filter_map(|c| match c {
+                EngineCommand::Draw { id, .. } => Some(id),
+                _ => None,
+            }));
+        }
+        assert_eq!(sent.len() as u64, DRAWS_AHEAD, "{sent:?}");
+
+        let frame = app.map_frame.as_deref().unwrap().clone();
+        app.accept_frame(frame, sent[0]);
+        app.paint(&mut terminal).unwrap();
+        let next: Vec<_> = draws_of(&commands)
+            .into_iter()
+            .map(|(lon, _)| lon)
+            .collect();
+        assert_eq!(
+            next,
+            [app.map_state.center().lon],
+            "a frame lets the latest view go"
+        );
+    }
+
+    #[test]
+    fn a_local_engine_gets_a_draw_every_paint() {
+        let drift = r#"ttymap.on_tick(function()
+            local cam = ttymap.map.camera()
+            ttymap.map.set_camera{ lon = cam.lon + 1, lat = cam.lat }
+        end)"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(drift, engine);
+        let mut terminal = terminal();
+        for _ in 0..DRAWS_AHEAD + 5 {
+            app.paint(&mut terminal).unwrap();
+        }
+        assert_eq!(draws_of(&commands).len() as u64, DRAWS_AHEAD + 5);
     }
 
     #[test]

@@ -46,13 +46,15 @@ unifont = "1"
 clap = { version = "4", features = ["derive", "env"] }
 log = { version = "0.4", features = ["std"] }
 jiff = "1"
-crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 swash = "0.2.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
 
 [dev-dependencies.cargo-husky]
 version = "1"

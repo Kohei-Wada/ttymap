@@ -8,11 +8,12 @@ use crate::test_support::{Vm, app_dirs, fetched_plugins, temp_dir};
 
 /// Run the shipped `runtime/init.lua` after `stubs`, without the
 /// developer's own init.lua or a spawned process.
-fn run_shipped_init(name: &str, stubs: &str) -> Vm {
+fn run_shipped_init(name: &str, stubs: &str) -> (Vm, tempfile::TempDir) {
     crate::runtimepath::ensure_runtime_path_for_tests();
     let lua = crate::new_lua();
     crate::init_lua::install_ttymap_global(&lua, &Config::default()).expect("install opt + keymap");
-    let vm = Vm::install(lua, Some(&app_dirs(&temp_dir(name))));
+    let home = temp_dir(name);
+    let vm = Vm::install(lua, Some(&app_dirs(home.path())));
     vm.exec(
         r#"
         require("ttymap.user_config").load = function() end
@@ -26,7 +27,7 @@ fn run_shipped_init(name: &str, stubs: &str) -> Vm {
         .load(std::fs::read_to_string(init).expect("init.lua"))
         .exec()
         .expect("run init.lua");
-    vm
+    (vm, home)
 }
 
 fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
@@ -65,7 +66,7 @@ const SHIPPED_PALETTE: [&str; 17] = [
 /// the first frame on, not while init.lua runs.
 #[test]
 fn checkout_registers_the_same_surface() {
-    let vm = run_shipped_init("same-surface", "");
+    let (vm, _home) = run_shipped_init("same-surface", "");
 
     let spawned: usize = vm.lua.globals().get("spawned").unwrap();
     assert_eq!(spawned, 0);
@@ -88,7 +89,7 @@ fn checkout_registers_the_same_surface() {
 
 #[test]
 fn a_failing_shipped_plugin_leaves_out_only_itself() {
-    let vm = run_shipped_init(
+    let (vm, _home) = run_shipped_init(
         "help-fails",
         r#"
         package.preload["plugin.help"] = function() error("broken help", 0) end
