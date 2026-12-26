@@ -22,6 +22,7 @@ local plane = require("plugin.tps.plane")
 local dials = require("plugin.tps.dials")
 local flame = require("plugin.tps.flame")
 local splash = require("plugin.tps.splash")
+local hangar = require("plugin.tps.hangar")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -66,62 +67,6 @@ end
 
 local move = plane.move
 
-local function corners(segments)
-    local pts = {}
-    for _, s in ipairs(segments) do
-        pts[#pts + 1] = { s[1], s[2], s[3] }
-        pts[#pts + 1] = { s[4], s[5], s[6] }
-    end
-    return pts
-end
-
--- Metres from wingtip to wingtip.
-local function span(pts)
-    local lo, hi = 0, 0
-    for _, c in ipairs(pts) do
-        lo, hi = math.min(lo, c[1]), math.max(hi, c[1])
-    end
-    return hi - lo
-end
-
--- What an aircraft must have, and of which type.
-local REQUIRED = {
-    name = "string",
-    shape = "table",
-    chase = "table",
-    eye = "table",
-    start = "function",
-    keys = "table",
-    step = "function",
-    pose = "function",
-    hud = "function",
-}
-local OPTIONAL = {
-    note = "function",
-    attitude = "boolean",
-    height = "boolean",
-    title = "string",
-    exhaust = "table",
-    level = "boolean",
-}
-
-local function check(a)
-    if type(a) ~= "table" then return "returns " .. type(a) .. ", not an aircraft table" end
-    for field, kind in pairs(REQUIRED) do
-        if type(a[field]) ~= kind then return "its " .. field .. " is not a " .. kind end
-    end
-    for field, kind in pairs(OPTIONAL) do
-        if a[field] ~= nil and type(a[field]) ~= kind then return "its " .. field .. " is not a " .. kind end
-    end
-    if a.far and type(a.span) ~= "number" then return "its far drawing needs a span" end
-    local ex = a.exhaust
-    if
-        ex and not (type(ex.nozzles) == "table" and type(ex.min_speed) == "number" and type(ex.max_speed) == "number")
-    then
-        return "its exhaust needs nozzles, a min_speed and a max_speed"
-    end
-end
-
 local DEFAULTS = {
     -- The id of the aircraft `f` flies; false: the one flown last.
     default = false,
@@ -144,83 +89,16 @@ local DEFAULTS = {
 }
 local config = DEFAULTS
 
--- Modules already warned about, so a broken one warns once.
-local warned = {}
+local known = hangar.new()
 
-local function warn(module, why)
-    if warned[module] then return end
-    warned[module] = true
-    ttymap.notify("Flight: " .. module .. ": " .. why, { level = "warn" })
-end
+local function fleet() return hangar.fleet(known, config) end
 
--- An aircraft's id, the last part of its module's name.
-local function id_of(module) return module:match("([^.]+)$") end
-
--- The aircraft `module` returns, as the flight uses it, or nil.
-local entries = setmetatable({}, { __mode = "k" })
-local function entry(module)
-    local ok, a = pcall(require, module)
-    local why = ok and check(a) or not ok and tostring(a)
-    if why then return warn(module, why) end
-    local e = entries[a]
-    if not e then
-        e = { aircraft = a, id = id_of(module), corners = corners(a.shape) }
-        e.span = span(e.corners)
-        entries[a] = e
-    end
-    e.color = config.colors[e.id] or a.color or "accent_alt"
-    -- A color from the settings is the whole aircraft's.
-    e.face_colors = not config.colors[e.id] and a.face_colors or nil
-    return e
-end
-
--- Modules of the aircraft other plugins bring, in the order brought.
-local brought = {}
-
--- The aircraft in the config, in its order, then those brought; each
--- module once, and of two with one id the first.
-local function fleet()
-    local list, seen, ids, out = {}, {}, {}, {}
-    for _, id in ipairs(config.leave_out) do
-        out[id] = true
-    end
-    local function add(module, own)
-        if seen[module] or not own and out[id_of(module)] then return end
-        seen[module] = true
-        local taken = ids[id_of(module)]
-        if taken then return warn(module, "its id is " .. taken .. "'s too") end
-        local e = entry(module)
-        if e then
-            ids[e.id] = module
-            list[#list + 1] = e
-        end
-    end
-    for _, module in ipairs(config.aircraft) do
-        add(module, true)
-    end
-    for _, module in ipairs(brought) do
-        add(module, false)
-    end
-    return list
-end
-
-local function find(id)
-    for _, e in ipairs(fleet()) do
-        if e.id == id then return e end
-    end
-end
+local function find(id) return hangar.find(known, config, id) end
 
 -- The id of the aircraft last flown in this session.
 local last = nil
 
-local function default()
-    if config.default then
-        local e = find(config.default)
-        if e then return e end
-        warn("default", "no aircraft " .. tostring(config.default))
-    end
-    return last and find(last) or find("airliner") or fleet()[1]
-end
+local function default() return hangar.default(known, config, last) end
 
 -- Let go of the aircraft's height, and come back within the map's zoom range.
 local RELEASE = { alt = false, zoom = 16 }
@@ -920,12 +798,7 @@ local fleet_on = false
 
 --- Add aircraft module `module` to the fleet, after the user's, as
 --- another plugin's own; loaded only when the fleet is listed.
-function M.bring(module)
-    for _, m in ipairs(brought) do
-        if m == module then return end
-    end
-    brought[#brought + 1] = module
-end
+function M.bring(module) hangar.bring(known, module) end
 
 function M.setup(opts)
     config = options.merge(DEFAULTS, opts)
