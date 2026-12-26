@@ -1,4 +1,4 @@
-//! `ttymap.world` — the terrain, buildings, bridge decks, water and place names
+//! `ttymap.world` — the terrain, buildings, bridge decks, tunnels, water and place names
 //! the latest frame loaded, asked at any time. The per-frame `frame:elevation`,
 //! `roof`, `wall` and `place` ask the same questions of their frame.
 
@@ -62,6 +62,19 @@ pub(crate) fn deck(world: &World, lon: f64, lat: f64, alt: Option<f64>) -> mlua:
     }
     Ok(match world.deck(at, alt as f32) {
         Some(Some(top)) => Value::Number(f64::from(top)),
+        Some(None) => Value::Boolean(false),
+        None => Value::Nil,
+    })
+}
+
+/// `tunnel(lon, lat, alt) -> metres | false | nil`.
+pub(crate) fn tunnel(world: &World, lon: f64, lat: f64, alt: f64) -> mlua::Result<Value> {
+    let at = args::point("tunnel", lon, lat)?;
+    if !alt.is_finite() {
+        return Err(mlua::Error::runtime("tunnel: alt must be finite"));
+    }
+    Ok(match world.tunnel(at, alt as f32) {
+        Some(Some(floor)) => Value::Number(f64::from(floor)),
         Some(None) => Value::Boolean(false),
         None => Value::Nil,
     })
@@ -181,6 +194,9 @@ impl HostWorld {
             "deck",
             |_, this, (lon, lat, alt): (f64, f64, Option<f64>)| deck(&this.world(), lon, lat, alt),
         );
+        methods.add_method("tunnel", |_, this, (lon, lat, alt): (f64, f64, f64)| {
+            tunnel(&this.world(), lon, lat, alt)
+        });
         methods.add_method("water", |_, this, (lon, lat): (f64, f64)| {
             water(&this.world(), lon, lat)
         });

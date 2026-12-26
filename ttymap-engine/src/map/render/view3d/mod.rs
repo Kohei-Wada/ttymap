@@ -36,19 +36,20 @@ mod sky;
 mod store;
 pub use self::sky::SkyLook;
 mod terrain;
+mod tunnel;
 mod walls;
 mod world;
 pub use self::world::{Wall, World};
 
 use crate::theme::Color;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use self::buildings::{Corner, Footing, MidBuilding, mid_buildings};
 use self::camera::{Anchor, CORNERS, Camera, Placement, SKYLINE_M, sight};
 use self::cover::{Cover, Patch};
 use self::fog::{Far, Fog};
-use self::layers::{Haze, Layers, Outlines, Tints, ground_tops, grow_shapes, silhouettes};
+use self::layers::{Bore, Haze, Layers, Outlines, Tints, ground_tops, grow_shapes, silhouettes};
 use self::look::Colors;
 use self::marks::Ground as MarkGround;
 use self::place::Place;
@@ -56,13 +57,13 @@ use self::pool::Pool;
 use self::record::{
     BUILDINGS, DECK_EDGES, Direct, GROUND, MID_ROADS, NEAR_TERRAIN, Out, Recorder, SLOTS, WAYS,
 };
-use self::roads::{Kerbs, way_end};
+use self::roads::{BAND_DENS, Kerbs, plane_of, way_end};
 use self::scene::{Scene, Way};
 use self::store::{FAR_COVERS, FarCover, TileStore};
 use self::terrain::{Curve, FarMesh, TileGround};
 use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
-use super::overlay::Overlays;
+use super::overlay::{Overlays, UserPolyline};
 use super::renderer::Renderer;
 use crate::geo;
 use crate::map::Alt;
@@ -597,6 +598,10 @@ pub struct View3dRenderer {
     /// Elevation the camera turns around, kept while the grids near the
     /// center are on their way.
     pivot: f32,
+    /// The floor of the road tunnel the eye stood in last frame.
+    bore: Option<f32>,
+    /// The road tunnels of the last eye's frame, and what they were made of.
+    bores: Option<(BoresKey, Arc<tunnel::Bores>)>,
     pub(crate) sky: SkyLook,
     /// The world's time a plugin set, the sky's in place of the frame's.
     pub(crate) clock: Option<f64>,
@@ -672,6 +677,8 @@ impl View3dRenderer {
             threads: threads.max(1),
             pool: None,
             pivot: 0.0,
+            bore: None,
+            bores: None,
             sky: SkyLook::OFF,
             clock: None,
             held: HashMap::new(),
@@ -757,6 +764,16 @@ impl View3dRenderer {
             }
             self.pivot * keep
         });
+        // An eye in a road tunnel stands over its floor, under the hill.
+        let ground = match (self.bore, view.alt) {
+            (Some(floor), Some(a))
+                if a.eye && a.sea && (floor..=floor + tunnel::ROOF).contains(&(a.m as f32)) =>
+            {
+                self.pivot = floor;
+                ground.map(|_| floor * keep)
+            }
+            _ => ground,
+        };
         let held = vp.hold.filter(|_| view.alt.is_none() && !probe.eye);
         let rise = match (held, view.alt) {
             (Some(h), _) => ground.map_or(0.0, |g| h.m - f64::from(g)),
@@ -876,9 +893,46 @@ impl View3dRenderer {
                 heading: view.heading,
             }),
         };
+        let bores = cam.eye.then(|| self.bores(&relief, at.z));
+        let bores = bores.filter(|b| !b.is_empty());
+        let c = geo::ll2tile(vp.center.lon, vp.center.lat, at.z);
+        let eye = (f64::from(relief.pivot) + relief.rise) as f32;
+        let was = self.bore.is_some();
+        self.bore = bores
+            .as_ref()
+            .and_then(|b| b.eye_floor([c.x, c.y], eye, was));
+        let inside = self.bore.is_some();
+        // Built once a strip has a bore to show, by the first that does.
+        let seen = OnceLock::new();
+        let truecolor = self.sky.truecolor;
+        let seen = || {
+            seen.get_or_init(|| {
+                let bores = bores.as_deref().expect("a bore to show");
+                bore_seen(
+                    bores,
+                    &cam,
+                    &at,
+                    vp.center,
+                    &ground.place,
+                    &colors,
+                    truecolor,
+                    inside,
+                )
+            })
+        };
         let sextants = self.sky.blocks;
         let models = |l: &mut Layers| {
             l.sextants = sextants;
+            if bores.is_some() && !inside {
+                l.open_mouths();
+            }
+            l.bore = if inside { Bore::Inside } else { Bore::Outside };
+            if bores.is_some() && l.bore_seen() {
+                for (ring, plane, color) in &seen().1 {
+                    l.fill_floor(ring, *plane, *color, BAND_DENS);
+                }
+            }
+            l.bore = Bore::No;
             for faces in [true, false] {
                 for model in objects.models() {
                     ground.model(model, l, faces);
@@ -886,6 +940,14 @@ impl View3dRenderer {
             }
         };
         let lines = |l: &mut Layers| {
+            // From outside, a bore shows only through its mouths.
+            l.bore = if inside { Bore::Inside } else { Bore::Outside };
+            if bores.is_some() && l.bore_seen() {
+                for line in &seen().0 {
+                    ground.line(line, l);
+                }
+            }
+            l.bore = Bore::No;
             for line in &f.overlays.lines {
                 ground.line(line, l);
             }
@@ -898,7 +960,10 @@ impl View3dRenderer {
         let still = Still::new(&frame, heights);
         // Kept once two frames in a row draw the same map.
         let again = self.still.as_ref() == Some(&still);
-        let mut cells = if again && self.kept {
+        let mut cells = if inside {
+            (self.kept, self.repaints) = (false, 0);
+            self.draw_bore(&frame, &over)
+        } else if again && self.kept {
             self.repaints += 1;
             // A debug build now and then draws the map afresh too.
             if cfg!(debug_assertions) && self.repaints % CHECK_EVERY == 1 {
@@ -1008,6 +1073,37 @@ impl View3dRenderer {
             render_ms: 0.0,
             inset: None,
         }
+    }
+
+    /// The road tunnels drawn from `relief`, kept while what they are
+    /// made of stays.
+    fn bores(&mut self, relief: &Relief, z: u32) -> Arc<tunnel::Bores> {
+        let key = (z, relief.bores_key());
+        match &self.bores {
+            Some((k, b)) if *k == key => b.clone(),
+            _ => {
+                let b = Arc::new(tunnel::Bores::new(relief, z));
+                self.bores = Some((key, b.clone()));
+                b
+            }
+        }
+    }
+
+    /// The frame with the eye in a road tunnel: no map, the hill all
+    /// round, only what `over` draws, its bore's lines among them.
+    fn draw_bore(&mut self, f: &Frame<'_>, over: &Over<'_>) -> Vec<MapCell> {
+        let h = f.cam.h as usize;
+        self.strips.resize_with(1, Strip::default);
+        let l = &mut self.strips[0].layers;
+        f.reset(l, 0..h);
+        l.sky = 0;
+        (over.models)(l);
+        grow_shapes(&mut [&mut *l]);
+        (over.lines)(l);
+        // On the dark of a mouth's face, as seen through it from outside.
+        let cells = pack::cells(&l.dots(), f.colors.face, f.colors.face, None);
+        self.strips[0].cells.clone_from(&cells);
+        cells
     }
 
     /// Draw the frame's map, with `over` drawing what comes in front last;
@@ -1576,6 +1672,124 @@ fn rise(alt: Alt, ground: Option<f32>) -> f64 {
         None if !alt.eye => 0.0,
         _ => alt.m,
     }
+}
+
+/// Metres of a road tunnel's bore drawn round an eye in it.
+const BORE_SEEN_M: f64 = 400.0;
+
+/// The lines of the bores within `BORE_SEEN_M` of `center` as
+/// `UserPolyline`s over the ground, lamps lit, and the quads of their
+/// floors.
+#[allow(clippy::too_many_arguments)]
+fn bore_seen(
+    bores: &tunnel::Bores,
+    cam: &Camera,
+    at: &Anchor,
+    center: geo::LonLat,
+    place: &Place<'_>,
+    colors: &Colors,
+    truecolor: bool,
+    inside: bool,
+) -> (Vec<UserPolyline>, Vec<Floor>) {
+    let c = geo::ll2tile(center.lon, center.lat, at.z);
+    let unit = 1.0 / geo::tile_meters(center.lat, at.z);
+    let (wall, lamp, mouth) = if truecolor {
+        (
+            Color::Rgb([96, 96, 104]),
+            Color::Rgb([255, 214, 140]),
+            Color::Rgb([214, 232, 246]),
+        )
+    } else {
+        (
+            Color::Indexed(240),
+            Color::Indexed(222),
+            Color::Indexed(153),
+        )
+    };
+    let (floors, seen): (Vec<_>, Vec<_>) = bores
+        .seen([c.x, c.y], BORE_SEEN_M * unit, !inside)
+        .into_iter()
+        .partition(|s| s.kind == tunnel::Kind::Floor);
+    let floors = floors
+        .iter()
+        .filter_map(|q| {
+            let mut quad = [[0.0; 3]; 4];
+            for (k, p) in q.points.iter().enumerate() {
+                let [east, north] = at.place(geo::tile2ll(p[0], p[1], at.z))?;
+                let (east, north) = (east as f32, north as f32);
+                let [x, y] = cam.turn(east, north);
+                quad[k] = [x, y, place.over_sea(east, north, p[2] as f32)];
+            }
+            let way = self::scene::WAYS.get(usize::from(q.way)).copied()?;
+            floor_on_screen(cam, &quad, colors.way(way))
+        })
+        .collect();
+    let lines = seen.into_iter().map(|seen| {
+        let (coords, alts) = seen
+            .points
+            .iter()
+            .filter_map(|p| {
+                let ll = geo::tile2ll(p[0], p[1], at.z);
+                let [east, north] = at.place(ll)?;
+                let (east, north) = (east as f32, north as f32);
+                let up = place.over_sea(east, north, p[2] as f32);
+                Some((ll, up - place.height(east, north)))
+            })
+            .unzip();
+        UserPolyline {
+            coords,
+            color: match seen.kind {
+                tunnel::Kind::Wall => wall,
+                tunnel::Kind::Lamp => lamp,
+                tunnel::Kind::Mouth | tunnel::Kind::Floor => mouth,
+            },
+            alts,
+            halo: false,
+        }
+    });
+    (lines.collect(), floors)
+}
+
+/// The zoom of road tunnels and, by `Relief::bores_key`, what they are
+/// made of.
+type BoresKey = (u32, Vec<(i32, i32, u64, u64)>);
+
+/// A quad of a bore's floor on the screen, clipped at the near plane,
+/// its inverse depth's plane, and its road's color.
+type Floor = ([Vec<(f32, f32)>; 1], [f32; 3], Color);
+
+/// A bore's floor quad on the turned ground, its z over the pivot, on the
+/// screen, of its road's `color`.
+fn floor_on_screen(cam: &Camera, quad: &[[f32; 3]; 4], color: Color) -> Option<Floor> {
+    let near = cam.near();
+    let mut ring: Vec<[f32; 3]> = Vec::with_capacity(6);
+    for k in 0..4 {
+        let (a, b) = (quad[k], quad[(k + 1) % 4]);
+        let (da, db) = (cam.depth(a[1], a[2]), cam.depth(b[1], b[2]));
+        if da >= near {
+            ring.push(a);
+        }
+        if (da < near) != (db < near) {
+            ring.push(camera::cross_near(a, b, da, db, near));
+        }
+    }
+    if ring.len() < 3 {
+        return None;
+    }
+    let scr: Vec<(f32, f32, f32)> = ring
+        .iter()
+        .map(|p| {
+            let d = cam.depth(p[1], p[2]).max(near);
+            let (x, y) = cam.screen(p[0], p[1], p[2], d);
+            (x, y, 1.0 / d)
+        })
+        .collect();
+    let plane = plane_of(&scr)?;
+    Some((
+        [scr.iter().map(|&(x, y, _)| (x, y)).collect()],
+        plane,
+        color,
+    ))
 }
 
 /// Canvas row of dots where the flat near ground ends.
