@@ -1214,6 +1214,9 @@ impl View3dRenderer {
             &mut tints,
         );
         p.draw_buildings(f, &mids);
+        if bands.terrain {
+            p.draw_trees(cam, bands, colors);
+        }
         let d = &mut p.rec;
         record::play(&[&d.later], DECK_EDGES..SLOTS, 0, d.l, &patches, &mut tints);
         if keep {

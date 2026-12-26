@@ -4218,21 +4218,25 @@ fn a_kept_map_draws_as_a_fresh_one_whatever_changes() {
 
 #[test]
 fn a_wood_on_terrain_stands_trees_near_the_eye() {
-    let wood = Colors::new(&crate::theme::DARK).wood;
+    let trees = Colors::new(&Shot::default().styler.palette().in_3d(false)).trees;
     let flat = |_: f64, _: f64| 300.0;
     let woods = |_: &TileKey| inside("landcover", "wood");
-    let f = Shot {
-        fixture: &BARE,
-        zoom: 17.0,
-        view: look(0.0, 75.0),
-        ground: Some(&flat),
-        others: Some(&woods),
-        ..Shot::default()
+    // On one thread too, where the frame is drawn without recording it.
+    for threads in [1, 2] {
+        let f = Shot {
+            fixture: &BARE,
+            zoom: 17.0,
+            view: look(0.0, 75.0),
+            ground: Some(&flat),
+            others: Some(&woods),
+            ..Shot::default()
+        }
+        .take_by(&mut View3dRenderer::with_threads(threads));
+        let solid = (f.cells.iter())
+            .filter(|c| {
+                trees.as_flattened().contains(&c.fg) && (c.ch as u32 - 0x2800).count_ones() >= 6
+            })
+            .count();
+        assert!(solid > COLS * ROWS / 10, "{threads} threads: {solid}");
     }
-    .take();
-    // The woods' dots under the trees are two to a cell.
-    let solid = (f.cells.iter())
-        .filter(|c| c.fg == wood && (c.ch as u32 - 0x2800).count_ones() >= 6)
-        .count();
-    assert!(solid > COLS * ROWS / 10, "{solid}");
 }
