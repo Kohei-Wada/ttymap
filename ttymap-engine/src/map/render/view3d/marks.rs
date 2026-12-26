@@ -85,6 +85,33 @@ pub(super) struct Eye {
     pub(super) heading: f64,
 }
 
+/// The frame's models laid out on the screen: faces, lines and shadows,
+/// in the order they draw. Laid out once a frame, they are only filled
+/// into each strip.
+#[derive(Default)]
+pub(super) struct Laid(Vec<Piece>);
+
+enum Piece {
+    Line(Dot, Dot, Color, bool),
+    Face([Dot; 3], Color),
+    ShadowFace([Dot; 3], u8),
+    ShadowLine(Dot, Dot, u8),
+}
+
+impl Laid {
+    /// Fill the models into `layers`, the rows of its strip.
+    pub(super) fn fill(&self, layers: &mut Layers) {
+        for piece in &self.0 {
+            match *piece {
+                Piece::Line(a, b, color, faced) => layers.model_line(a, b, color, faced),
+                Piece::Face(k, fill) => layers.model_face(k, fill),
+                Piece::ShadowFace(k, dark) => layers.shadow_face(k, dark),
+                Piece::ShadowLine(a, b, dark) => layers.shadow_line(a, b, dark),
+            }
+        }
+    }
+}
+
 impl Ground<'_> {
     pub(super) fn line(&self, line: &UserPolyline, layers: &mut Layers) {
         let alt = |i: usize| line.alts.get(i).copied().unwrap_or(0.0);
@@ -233,11 +260,26 @@ impl Ground<'_> {
         }
     }
 
-    /// Draw a model turned and placed: its faces, or with `faces` false
-    /// its segments, so that every model's faces can hide every model's
-    /// lines. A model too small to show its shape draws as one dot
-    /// where it stands.
-    pub(super) fn model(&self, m: &Model, layers: &mut Layers, faces: bool) {
+    /// Lay out `models` turned and placed: all their faces, then all
+    /// their segments, so that every model's faces can hide every model's
+    /// lines.
+    pub(super) fn models<'m>(&self, models: impl Iterator<Item = &'m Model>) -> Laid {
+        let models: Vec<_> = models.collect();
+        let mut laid = Laid::default();
+        for faces in [true, false] {
+            for m in &models {
+                self.model(m, &mut laid, faces);
+            }
+        }
+        laid
+    }
+
+    /// Lay out a model's faces, or with `faces` false its segments. A
+    /// model too small to show its shape draws as one dot where it
+    /// stands.
+    fn model(&self, m: &Model, laid: &mut Laid, faces: bool) {
+        #[cfg(test)]
+        tests::count_laid(m, faces);
         let p = &m.pose;
         let alt = p.alt as f32;
         let from_eye;
@@ -288,7 +330,7 @@ impl Ground<'_> {
         };
         let world = |x: f32, y: f32, z: f32| put(turned(x, y, z));
         if faces && m.shadow && self.place.globe.is_none() {
-            g.shadow(m, &turned, &put, layers);
+            g.shadow(m, &turned, &put, laid);
         }
         let mut span = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
         let mut lines = Vec::with_capacity(m.segments.len());
@@ -316,7 +358,7 @@ impl Ground<'_> {
         if !lines.is_empty() && (span.1 - span.0).max(span.3 - span.2) < MODEL_MIN_DOTS {
             let o = world(0.0, 0.0, 0.0);
             if !faces && let Some((a, _)) = clip(g.place.cam, o, o) {
-                layers.model_line(a, a, m.color, false);
+                laid.0.push(Piece::Line(a, a, m.color, false));
             }
             return;
         }
@@ -335,13 +377,16 @@ impl Ground<'_> {
                 } else {
                     g.fill(color, &ring, light)
                 };
-                g.face(&ring, |k| layers.model_face(k, fill));
+                g.face(&ring, |k| laid.0.push(Piece::Face(k, fill)));
             }
             return;
         }
-        for (a, b) in lines {
-            layers.model_line(a, b, m.color, !m.faces.is_empty());
-        }
+        let faced = !m.faces.is_empty();
+        laid.0.extend(
+            lines
+                .into_iter()
+                .map(|(a, b)| Piece::Line(a, b, m.color, faced)),
+        );
     }
 
     /// The shadow of model `m` on the ground straight below it: its faces,
@@ -354,7 +399,7 @@ impl Ground<'_> {
         m: &Model,
         turned: &dyn Fn(f32, f32, f32) -> [f32; 3],
         put: &dyn Fn([f32; 3]) -> [f32; 3],
-        layers: &mut Layers,
+        out: &mut Laid,
     ) {
         let p = &m.pose;
         let Some([e0, n0]) = self.place.at.place(p.at) else {
@@ -405,14 +450,14 @@ impl Ground<'_> {
             for face in m.faces.iter() {
                 ring.clear();
                 ring.extend(face.iter().map(|&c| laid(c)));
-                self.face(&ring, |k| layers.shadow_face(k, dark));
+                self.face(&ring, |k| out.0.push(Piece::ShadowFace(k, dark)));
             }
             return;
         }
         for s in m.segments.iter() {
             let (a, b) = (laid([s[0], s[1], s[2]]), laid([s[3], s[4], s[5]]));
             if let Some((a, b)) = clip(self.place.cam, a, b) {
-                layers.shadow_line(a, b, dark);
+                out.0.push(Piece::ShadowLine(a, b, dark));
             }
         }
     }
@@ -539,7 +584,7 @@ impl Ground<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::camera::{Camera, tile_zoom};
     use super::super::pack;
     use super::super::relief::Relief;
@@ -557,6 +602,33 @@ mod tests {
     };
     /// Degrees of latitude per meter, near enough.
     const DEG_PER_M: f64 = 1.0 / 111_000.0;
+
+    /// Each model laid out, by address, and whether its faces were.
+    static LAID: std::sync::Mutex<Vec<(usize, bool)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn count_laid(m: &Model, faces: bool) {
+        LAID.lock()
+            .unwrap()
+            .push((std::ptr::from_ref(m) as usize, faces));
+    }
+
+    /// How many times `m`'s faces and its lines were laid out since the
+    /// last call.
+    pub(in crate::map::render::view3d) fn times_laid(m: &Model) -> (usize, usize) {
+        let at = std::ptr::from_ref(m) as usize;
+        let mut laid = LAID.lock().unwrap();
+        let faces = laid.iter().filter(|&&l| l == (at, true)).count();
+        let lines = laid.iter().filter(|&&l| l == (at, false)).count();
+        laid.retain(|l| l.0 != at);
+        (faces, lines)
+    }
+
+    /// Lay out `m`'s faces or lines alone and fill them into `layers`.
+    fn lay(g: &Ground, m: &Model, layers: &mut Layers, faces: bool) {
+        let mut laid = Laid::default();
+        g.model(m, &mut laid, faces);
+        laid.fill(layers);
+    }
 
     fn with_ground<T>(f: impl FnOnce(&Ground) -> T) -> T {
         with_colors(false, &[], f)
@@ -701,8 +773,8 @@ mod tests {
         let mut layers = Layers::default();
         layers.reset(W, H);
         with_ground(|g| {
-            g.model(m, &mut layers, true);
-            g.model(m, &mut layers, false);
+            lay(g, m, &mut layers, true);
+            lay(g, m, &mut layers, false);
         });
         let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
         let mut out: Vec<_> = cells
@@ -755,7 +827,7 @@ mod tests {
         m.color = color;
         let mut layers = Layers::default();
         layers.reset(W, H);
-        with_colors(truecolor, &[], |g| g.model(&m, &mut layers, true));
+        with_colors(truecolor, &[], |g| lay(g, &m, &mut layers, true));
         let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
         let fills = |cols: std::ops::Range<usize>| {
             let mut seen: Vec<Color> = Vec::new();
@@ -813,7 +885,7 @@ mod tests {
         m.unlit = unlit;
         let mut layers = Layers::default();
         layers.reset(W, H);
-        with_colors(true, &[], |g| g.model(&m, &mut layers, true));
+        with_colors(true, &[], |g| lay(g, &m, &mut layers, true));
         pack::cells(&layers.dots(), Indexed(0), Indexed(0), None)
             .iter()
             .filter(|c| c.fg == white || c.bg == white)
@@ -859,7 +931,7 @@ mod tests {
                     shades: g.shades,
                     ..*g
                 };
-                g.model(&m, &mut layers, true);
+                lay(&g, &m, &mut layers, true);
             });
             let cells = pack::cells(&layers.dots(), Indexed(0), Indexed(0), None);
             let c = cells.iter().flat_map(|c| [c.fg, c.bg]);
@@ -928,7 +1000,7 @@ mod tests {
             eye: None,
             world: &World::default(),
         };
-        g.model(&m, &mut layers, false);
+        lay(&g, &m, &mut layers, false);
         let dots = layers.dots();
         (0..dots.over.len())
             .filter(|&k| dots.over[k] == Indexed(201))
@@ -1152,8 +1224,8 @@ mod tests {
                 own = super::super::globe::Globe::new(g.place.cam, &g.place.at, 0.0);
                 g.place.globe = Some(&own);
             }
-            g.model(m, &mut layers, true);
-            g.model(m, &mut layers, false);
+            lay(&g, m, &mut layers, true);
+            lay(&g, m, &mut layers, false);
         });
         let mut cells = pack::cells(&layers.dots(), GROUND, GROUND, None);
         pack::shadow(
