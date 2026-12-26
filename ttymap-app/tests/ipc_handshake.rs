@@ -244,8 +244,9 @@ fn engine_worker_refuses_another_protocol_version() {
 #[test]
 #[cfg(unix)] // Windows finds its folders by API, not by `HOME` or XDG variables.
 fn engine_worker_asked_for_its_own_folders_caches_tiles_in_its_own() {
-    let home = common::home("own_folders");
-    let mut child = common::ttymap(&home)
+    let tmp = common::home("own_folders");
+    let home = tmp.path();
+    let mut child = common::ttymap(home)
         .arg("engine-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -268,7 +269,7 @@ fn engine_worker_asked_for_its_own_folders_caches_tiles_in_its_own() {
     }
     write_message(&mut stdin, &EngineCommand::Shutdown).expect("write Shutdown");
     assert!(child.wait().expect("wait").success());
-    assert!(common::cache(&home).is_dir(), "no cache under {home:?}");
+    assert!(common::cache(home).is_dir(), "no cache under {home:?}");
 }
 
 /// EOF on stdin before any command is a clean exit (parent gone /
