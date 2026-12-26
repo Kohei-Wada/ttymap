@@ -210,7 +210,7 @@ impl TileStore {
         if let Some(c) = self.covers.get(key) {
             return c.clone();
         }
-        let c = Arc::new(Cover::new(scene));
+        let c = Arc::new(Cover::new(key, scene));
         // Counted with its scene, so that `KEPT_SCENE_BYTES` bounds it too.
         if let Some((_, bytes)) = self.scenes.peek_mut(&(key.clone(), false)) {
             *bytes += c.bytes();
@@ -255,7 +255,7 @@ impl TileStore {
             return Some((s.scene.clone(), s.cover.clone()));
         }
         let scene = Arc::new(Scene::at(&tile, renderer, key));
-        let cover = Arc::new(Cover::new(&scene));
+        let cover = Arc::new(Cover::new(key, &scene));
         self.stand_ins.put(
             key.clone(),
             StandIn {

@@ -12,8 +12,8 @@ const LAYERS: [&[&str]; 6] = [
     &["camera"],
     // the world's data
     &[
-        "scene", "bridges", "deck", "tunnel", "cover", "blocks", "relief", "terrain", "store",
-        "globe",
+        "scene", "bridges", "deck", "tunnel", "cover", "stands", "blocks", "relief", "terrain",
+        "store", "globe",
     ],
     // questions to it, where a point lands, and the output, which do
     // not call each other
@@ -24,6 +24,7 @@ const LAYERS: [&[&str]; 6] = [
         "roads",
         "ground",
         "walls",
+        "trees",
         "labels",
         "marks",
         "sky",
@@ -37,8 +38,9 @@ const LAYERS: [&[&str]; 6] = [
 /// share `mod`'s `Painter` and `Bands`, the globe and the store hold
 /// data and draw or fetch it too, and the output reads a few types and
 /// constants of those that draw into it.
-const CROSSINGS: [(&str, &str); 13] = [
+const CROSSINGS: [(&str, &str); 14] = [
     ("buildings", "mod"),
+    ("trees", "mod"),
     ("ground", "mod"),
     ("roads", "mod"),
     ("walls", "mod"),

@@ -33,9 +33,11 @@ mod scene;
 #[cfg(test)]
 mod seam_tests;
 mod sky;
+mod stands;
 mod store;
 pub use self::sky::SkyLook;
 mod terrain;
+mod trees;
 mod tunnel;
 mod walls;
 mod world;
@@ -1209,6 +1211,9 @@ impl View3dRenderer {
             &mut tints,
         );
         p.draw_buildings(f, &mids);
+        if bands.terrain {
+            p.draw_trees(cam, bands, colors);
+        }
         let d = &mut p.rec;
         record::play(&[&d.later], DECK_EDGES..SLOTS, 0, d.l, &patches, &mut tints);
         if keep {
@@ -1893,6 +1898,9 @@ impl<O: Out> Painter<O> {
         self.draw_ground(cam, bands, colors);
         self.draw_roads(cam, bands, f.zoom, colors, fog);
         self.draw_buildings(f, mids);
+        if bands.terrain {
+            self.draw_trees(cam, bands, colors);
+        }
     }
 
     /// Mesh this painter's share of the near and far terrain tiles.
