@@ -365,6 +365,10 @@ impl Ground<'_> {
             relief.height(&self.place.at, e0 as f32 + e, n0 as f32 + n) + relief.pivot
         };
         let stand = p.alt as f32 + if p.sea { 0.0 } else { terrain(0.0, 0.0) };
+        // In a bore its floor would lie under the hill: none, not one on the hill.
+        if self.world.tunnel(p.at, stand).flatten().is_some() {
+            return;
+        }
         // The highest of the ground, a deck and a roof under it.
         let ground = |e: f32, n: f32| {
             let per_deg = 6_378_137.0 * std::f64::consts::PI / 180.0;
@@ -1114,11 +1118,18 @@ mod tests {
     /// with `wall`, behind a building's face that fills the view; with
     /// `ball`, seen as from far out.
     fn shadow_cells(m: &Model, wall: bool, ball: bool) -> Vec<(usize, f32)> {
-        shadow_cells_on(m, wall, ball, &World::default())
+        shadow_cells_on(m, wall, ball, &World::default(), None)
     }
 
-    /// As `shadow_cells`, with `world`'s decks and roofs.
-    fn shadow_cells_on(m: &Model, wall: bool, ball: bool, world: &World) -> Vec<(usize, f32)> {
+    /// As `shadow_cells`, with `world`'s decks, roofs and bores, and on
+    /// `relief`'s ground if given.
+    fn shadow_cells_on(
+        m: &Model,
+        wall: bool,
+        ball: bool,
+        world: &World,
+        relief: Option<&Relief>,
+    ) -> Vec<(usize, f32)> {
         let mut layers = Layers::default();
         layers.reset(W, H);
         if wall {
@@ -1134,6 +1145,9 @@ mod tests {
             let own;
             let mut g = *g;
             g.world = world;
+            if let Some(r) = relief {
+                g.place.relief = r;
+            }
             if ball {
                 own = super::super::globe::Globe::new(g.place.cam, &g.place.at, 0.0);
                 g.place.globe = Some(&own);
@@ -1258,17 +1272,92 @@ mod tests {
         let mut relief = Relief::new(100, 100, 1.0, 0.0);
         relief.add_blocks(
             &key,
-            &std::sync::Arc::new(Blocks::new(&[], vec![deck], 4096)),
+            &std::sync::Arc::new(Blocks::new(&[], vec![deck], Vec::new(), 4096)),
         );
         let world = World::ground(z, std::sync::Arc::new(relief));
         // The model hides the shadow's far edge: its near one tells.
         let low =
             |cells: &[(usize, f32)]| cells.iter().map(|c| c.0 / COLS).max().expect("a shadow");
         let ground = low(&shadow_cells(&square(100.0, 0.0), false, false));
-        let deck = low(&shadow_cells_on(&square(100.0, 0.0), false, false, &world));
+        let deck = low(&shadow_cells_on(
+            &square(100.0, 0.0),
+            false,
+            false,
+            &world,
+            None,
+        ));
         assert!(
             deck < ground,
             "laid higher, on the deck: row {deck} against {ground}"
         );
+    }
+
+    /// The ground under the center: `ground` metres up, `hill` more from
+    /// `from` metres east of it on, with a road tunnel's bore from its mouth
+    /// at the center 600 m east if `bore`; as the shadow's world and ground.
+    fn hill(ground: f32, hill: f32, from: f64, bore: bool) -> (World, Relief) {
+        use super::super::blocks::Blocks;
+        use super::super::tunnel::Bore;
+        use crate::map::terrain::grid::Grid;
+        use crate::map::tile::TileKey;
+        let z = tile_zoom(15.5, W);
+        let t = geo::ll2tile(CENTER.lon, CENTER.lat, z);
+        let key = TileKey {
+            z,
+            x: t.x as i32,
+            y: t.y as i32,
+        };
+        let [x, y] = [(t.x - t.x.floor()) as f32, (t.y - t.y.floor()) as f32];
+        let per_m = (1.0 / geo::tile_meters(CENTER.lat, z)) as f32;
+        let bores: Vec<Bore> = bore
+            .then(|| Bore {
+                line: vec![[x, y], [x + 600.0 * per_m, y]],
+                width: 10.0,
+                mouth: [true, true],
+                way: 6,
+            })
+            .into_iter()
+            .collect();
+        let start = x + from as f32 * per_m;
+        let height = move |[px, _]: [f32; 2]| ground + if px >= start { hill } else { 0.0 };
+        let make = || {
+            let mut relief = Relief::new(W, H, 1.0, 0.0);
+            let blocks = Blocks::new(&[], Vec::new(), bores.clone(), 4096);
+            relief.add_blocks(&key, &std::sync::Arc::new(blocks));
+            relief.add(&key, &std::sync::Arc::new(Grid::from_fn(height)));
+            relief
+        };
+        (World::ground(z, std::sync::Arc::new(make())), make())
+    }
+
+    #[test]
+    fn a_model_in_a_road_tunnel_casts_no_shadow_even_at_its_mouth() {
+        // At its mouth a bore's floor is the ground: a car there stands on
+        // it. Its faces are drawn 20 m up so as not to hide its shadow.
+        let mut car = square(0.5, 0.0);
+        car.pose.sea = true;
+        car.pose.alt = 100.5;
+        car.faces = std::sync::Arc::from([car.faces[0]
+            .iter()
+            .map(|&[x, y, _]| [x, y, 5.0])
+            .collect::<Vec<_>>()]);
+        let (open, ground) = hill(100.0, 60.0, 150.0, false);
+        let open = shadow_cells_on(&car, false, false, &open, Some(&ground));
+        assert!(!open.is_empty(), "out of a bore it casts one");
+        let (world, ground) = hill(100.0, 60.0, 150.0, true);
+        assert!(shadow_cells_on(&car, false, false, &world, Some(&ground)).is_empty());
+    }
+
+    #[test]
+    fn an_aircraft_over_a_hill_lays_its_shadow_on_the_hill_not_the_bore_under_it() {
+        let mut plane = square(0.5, 0.0);
+        plane.pose.sea = true;
+        plane.pose.alt = 180.0;
+        let (bare, ground) = hill(100.0, 60.0, -300.0, false);
+        let bare = shadow_cells_on(&plane, false, false, &bare, Some(&ground));
+        let (bored, ground) = hill(100.0, 60.0, -300.0, true);
+        let bored = shadow_cells_on(&plane, false, false, &bored, Some(&ground));
+        assert!(!bare.is_empty());
+        assert_eq!(bored, bare);
     }
 }

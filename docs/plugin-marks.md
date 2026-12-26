@@ -98,7 +98,7 @@ where it stands.
 A shadow is no color of its own: the cells under it keep theirs,
 darker, so it follows the style. It fades as the model rises and is
 gone a hundred times the model's size up; it is hidden where the
-ground under it is, and not drawn from far out.
+ground under it is, and not drawn from far out or in a road tunnel.
 
 Faces hide what is behind them, every model's lines included. Each is
 filled in its color, darker as it turns from a light high in
