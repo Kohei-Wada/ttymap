@@ -4225,7 +4225,7 @@ fn a_wood_on_terrain_stands_trees_near_the_eye() {
     for threads in [1, 2] {
         let f = Shot {
             fixture: &BARE,
-            zoom: 17.0,
+            zoom: 18.0,
             view: look(0.0, 75.0),
             ground: Some(&flat),
             others: Some(&woods),

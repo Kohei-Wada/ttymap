@@ -2,7 +2,7 @@
 //! their faces, by height class.
 
 use super::scene::{Building, Way};
-use crate::theme::palette::{contrast, mix};
+use crate::theme::palette::{contrast, mix, xterm_rgb};
 use crate::theme::{Color, ColorPalette, Indexed};
 
 /// Steps an edge takes from its near color to its far one.
@@ -69,22 +69,21 @@ impl Colors {
             std::array::from_fn(|i| mix(full, bg, 0.6 * (1.0 - i as f32 / (MARKS - 1) as f32)))
         };
         let fascia = fades(loud(b, 0.35));
-        // Through the background first, which is 24-bit where the terminal
-        // is, so the steps between trees are too.
+        // Mixed in 24 bits; without them, the nearest green: the xterm
+        // colors nearest a dull dark green are grays.
+        let xterm = matches!((p.landuse_wood, bg), (Indexed(_), Indexed(_)));
+        let full = Color::Rgb(p.landuse_wood.rgb().map(|c| c as u8));
         let (q, g, d) = TREE_QUIET;
-        let tree = mix(
-            mix(mix(p.landuse_wood, bg, q), Indexed(243), g),
-            Indexed(16),
-            d,
-        );
+        let tree = mix(mix(mix(full, bg, q), Indexed(243), g), Indexed(16), d);
         let shades = |c: Color| -> [Color; SHADES] {
             std::array::from_fn(|k| {
                 let t = (2.0 * k as f32 / (SHADES - 1) as f32 - 1.0) * TREE_VARY;
-                if t < 0.0 {
+                let c = if t < 0.0 {
                     mix(c, Indexed(16), -t)
                 } else {
                     mix(c, Indexed(231), t)
-                }
+                };
+                if xterm { Indexed(greenest(c.rgb())) } else { c }
             })
         };
         Colors {
@@ -128,6 +127,20 @@ impl Colors {
     pub(super) fn way(&self, way: Way) -> Color {
         self.ways[way as usize]
     }
+}
+
+/// The xterm color nearest `rgb` of those more green than red or blue.
+fn greenest(rgb: [i32; 3]) -> u8 {
+    (16..=255)
+        .filter(|&i| {
+            let [r, g, b] = xterm_rgb(i);
+            g > r && g > b
+        })
+        .min_by_key(|&i| {
+            let near = xterm_rgb(i);
+            (0..3).map(|k| (rgb[k] - near[k]).pow(2)).sum::<i32>()
+        })
+        .expect("xterm has greens")
 }
 
 /// Least screen distance between two drawn corners.
@@ -244,8 +257,23 @@ pub(super) fn look(
 mod tests {
     use super::super::camera::Bounds;
     use super::*;
-    use crate::theme::Indexed;
     use crate::theme::{BRIGHT, DARK};
+
+    #[test]
+    fn trees_stay_green_with_and_without_24_bit_colors() {
+        for p in [DARK, BRIGHT] {
+            for truecolor in [false, true] {
+                let trees = Colors::new(&p.in_3d(truecolor)).trees;
+                for c in trees.as_flattened() {
+                    let [r, g, b] = c.rgb();
+                    assert!(g > r && g > b, "{truecolor} {c:?}");
+                    assert_eq!(matches!(c, Indexed(_)), !truecolor, "{c:?}");
+                }
+                // Xterm's steps can be coarser than the trees' differences.
+                assert!(!truecolor || trees[0][0] != trees[0][SHADES - 1]);
+            }
+        }
+    }
 
     fn building(top: f32) -> Building {
         Building {
