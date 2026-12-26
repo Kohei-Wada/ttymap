@@ -467,9 +467,11 @@ fn connect(
     if let Some(recorder) = &recorder {
         recorder.write(&init);
     }
-    write_message(&mut child_stdin, &init)
-        .and_then(|()| child_stdin.flush())
-        .map_err(EngineHandleError::Handshake)?;
+    match write_message(&mut child_stdin, &init).and_then(|()| child_stdin.flush()) {
+        // Gone already: the end of its stdout, below, comes with the reason.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
+        sent => sent.map_err(EngineHandleError::Handshake)?,
+    }
 
     let shutting_down = Arc::new(AtomicBool::new(false));
     let reader_flag = shutting_down.clone();
