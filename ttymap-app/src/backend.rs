@@ -54,16 +54,37 @@ impl<W: Write> Backend for SgrDiffBackend<W> {
         // one whose width is certain.
         let mut cursor: Option<Position> = None;
         let mut looks = HashMap::new();
-        let mut cells: Vec<_> = content
+        let mut last = None;
+        let mut counts = Vec::new();
+        let marked: Vec<_> = content
             .map(|(x, y, cell)| {
-                let n = looks.len();
                 let look = (cell.fg, cell.bg, cell.underline_color, cell.modifier);
-                (*looks.entry(look).or_insert(n), x, y, cell)
+                let k = match last {
+                    Some((l, k)) if l == look => k,
+                    _ => {
+                        let n = looks.len();
+                        *looks.entry(look).or_insert(n)
+                    }
+                };
+                last = Some((look, k));
+                if k == counts.len() {
+                    counts.push(0);
+                }
+                counts[k] += 1;
+                (k, x, y, cell)
             })
             .collect();
-        // Stable: a look's cells keep their order, row by row.
-        cells.sort_by_key(|&(look, ..)| look);
-        for (_, x, y, cell) in cells {
+        // Where each look's cells start, kept in their order, row by row.
+        let mut at: Vec<usize> = counts
+            .iter()
+            .scan(0, |sum, &n| Some(std::mem::replace(sum, *sum + n)))
+            .collect();
+        let mut cells = vec![None; marked.len()];
+        for (k, x, y, cell) in marked {
+            cells[at[k]] = Some((x, y, cell));
+            at[k] += 1;
+        }
+        for (x, y, cell) in cells.into_iter().flatten() {
             match cursor {
                 Some(p) if p.y == y && p.x == x => {}
                 Some(p) if p.y == y && p.x < x => {
