@@ -81,11 +81,12 @@ fn stderr(out: &Output) -> String {
 
 #[test]
 fn a_headless_app_answers_ctl_at_its_size_and_writes_nothing_to_stdout() {
-    let home = home("ctl");
-    let (child, socket) = start(&home, &[]);
+    let tmp = home("ctl");
+    let home = tmp.path();
+    let (child, socket) = start(home, &[]);
 
     let state: serde_json::Value =
-        serde_json::from_str(&stdout(&ctl(&home, &socket, &["state"]))).unwrap();
+        serde_json::from_str(&stdout(&ctl(home, &socket, &["state"]))).unwrap();
     assert_eq!(
         (state["cols"].as_u64(), state["rows"].as_u64()),
         (Some(20), Some(6))
@@ -94,14 +95,14 @@ fn a_headless_app_answers_ctl_at_its_size_and_writes_nothing_to_stdout() {
     // A first start opens the Plugins window, which stays over the map
     // when the fetches fail. Hide it once it is there.
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !stdout(&ctl(&home, &socket, &["screen"])).contains("plugins") {
+    while !stdout(&ctl(home, &socket, &["screen"])).contains("plugins") {
         assert!(Instant::now() < deadline, "no Plugins window");
         sleep(Duration::from_millis(100));
     }
-    ctl(&home, &socket, &["send", r#"{"type":"ToggleWindows"}"#]);
+    ctl(home, &socket, &["send", r#"{"type":"ToggleWindows"}"#]);
 
     let asked = Instant::now();
-    let text = stdout(&ctl(&home, &socket, &["screen"]));
+    let text = stdout(&ctl(home, &socket, &["screen"]));
     assert!(
         asked.elapsed() < Duration::from_secs(15),
         "the tiles prefetched around the view fail, and screen does not wait for them: {:?}",
@@ -117,7 +118,7 @@ fn a_headless_app_answers_ctl_at_its_size_and_writes_nothing_to_stdout() {
 
     let png = home.join("shot.png");
     ctl(
-        &home,
+        home,
         &socket,
         &["screen", "--png", "-o", png.to_str().unwrap()],
     );
@@ -125,22 +126,23 @@ fn a_headless_app_answers_ctl_at_its_size_and_writes_nothing_to_stdout() {
     let info = decoder.read_info().unwrap();
     assert_eq!((info.info().width, info.info().height), (320, 192));
 
-    let out = quit(&home, &socket, child);
+    let out = quit(home, &socket, child);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(out.stdout.is_empty(), "{:?}", stdout(&out));
 }
 
 #[test]
 fn a_headless_recording_replays() {
-    let home = home("record");
+    let tmp = home("record");
+    let home = tmp.path();
     let rec = home.join("rec.jsonl");
-    let (child, socket) = start(&home, &["--record", rec.to_str().unwrap()]);
-    ctl(&home, &socket, &["turn", "30", "--duration", "0.3"]);
-    let out = quit(&home, &socket, child);
+    let (child, socket) = start(home, &["--record", rec.to_str().unwrap()]);
+    ctl(home, &socket, &["turn", "30", "--duration", "0.3"]);
+    let out = quit(home, &socket, child);
     assert!(out.status.success(), "{}", stderr(&out));
 
     let frames = home.join("frames");
-    let out = ttymap(&home)
+    let out = ttymap(home)
         .args([
             "replay",
             rec.to_str().unwrap(),
@@ -156,10 +158,11 @@ fn a_headless_recording_replays() {
 /// Whether a headless app with `COLORTERM` as given tells its engine to
 /// draw 24-bit colors, as its recording's `Init` says.
 fn records_truecolor(test: &str, colorterm: Option<&str>) -> bool {
-    let home = home(test);
+    let tmp = home(test);
+    let home = tmp.path();
     let rec = home.join("rec.jsonl");
     let socket = home.join("t.sock");
-    let mut command = ttymap(&home);
+    let mut command = ttymap(home);
     if let Some(value) = colorterm {
         command.env("COLORTERM", value);
     }
@@ -180,7 +183,7 @@ fn records_truecolor(test: &str, colorterm: Option<&str>) -> bool {
         }
         sleep(Duration::from_millis(50));
     }
-    let out = quit(&home, &socket, child);
+    let out = quit(home, &socket, child);
     assert!(out.status.success(), "{}", stderr(&out));
     let text = fs::read_to_string(&rec).unwrap();
     let init = text.lines().nth(1).unwrap();
@@ -197,7 +200,7 @@ fn headless_draws_truecolor_unless_colorterm_says_otherwise() {
 
 #[test]
 fn size_needs_headless() {
-    let out = ttymap(&home("size"))
+    let out = ttymap(home("size").path())
         .args(["--size", "20x6"])
         .output()
         .unwrap();

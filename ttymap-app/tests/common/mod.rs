@@ -14,16 +14,12 @@ pub const FIXTURE: &str = concat!(
     "/../ttymap-engine/tests/fixtures/shinjuku-14-14549-6451.pbf"
 );
 
-/// An empty directory for `test` in this test binary.
-pub fn home(test: &str) -> PathBuf {
-    let home = std::env::temp_dir().join(format!(
-        "ttymap-{}-{}-{test}",
-        env!("CARGO_CRATE_NAME"),
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&home);
-    fs::create_dir_all(&home).unwrap();
-    home
+/// An empty directory for `test` in this test binary, removed on drop.
+pub fn home(test: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("ttymap-{}-{test}-", env!("CARGO_CRATE_NAME")))
+        .tempdir()
+        .unwrap()
 }
 
 /// `ttymap` with its XDG directories under `home` and every proxy

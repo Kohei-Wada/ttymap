@@ -323,8 +323,6 @@ fn read_tail(mut pipe: impl Read) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     use mlua::Lua;
@@ -359,8 +357,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn temp_dir(name: &str) -> PathBuf {
-        crate::test_support::temp_dir(&format!("connection-{}-{name}", std::process::id()))
+    fn temp_dir(name: &str) -> tempfile::TempDir {
+        crate::test_support::temp_dir(&format!("connection-{name}"))
     }
 
     /// Long enough that only a broken connection misses it, even on a loaded machine.
@@ -571,7 +569,12 @@ mod tests {
     /// `conn`, and wait for its `ready` file. A stopped program gets
     /// `term_grace` before it is killed.
     #[cfg(unix)]
-    fn open_when_ready(vm: &Vm, name: &str, script: &str, term_grace: Duration) -> PathBuf {
+    fn open_when_ready(
+        vm: &Vm,
+        name: &str,
+        script: &str,
+        term_grace: Duration,
+    ) -> tempfile::TempDir {
         let process = crate::api::ns::Namespace::build(
             &vm.lua,
             "ttymap.process",
@@ -589,10 +592,13 @@ mod tests {
             .set("process", process)
             .unwrap();
         let dir = temp_dir(name);
-        vm.lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
+        vm.lua
+            .globals()
+            .set("dir", dir.path().to_str().unwrap())
+            .unwrap();
         vm.lua.globals().set("script", script).unwrap();
         vm.exec(r#"conn = ttymap.process.open({ "sh", "-c", script, "sh", dir })"#);
-        let ready = dir.join("ready");
+        let ready = dir.path().join("ready");
         assert!(wait_until(|| ready.exists()));
         dir
     }
@@ -610,7 +616,7 @@ mod tests {
         let vm = vm();
         let dir = open_when_ready(&vm, "close", TIDY, PATIENCE);
         vm.exec("conn:close(); conn:close()");
-        assert!(wait_until(|| dir.join("cleaned").exists()));
+        assert!(wait_until(|| dir.path().join("cleaned").exists()));
     }
 
     /// Ignores SIGTERM and writes its pid to `ready`.
@@ -624,7 +630,7 @@ mod tests {
     fn close_does_not_wait_for_the_program() {
         let vm = vm();
         let dir = open_when_ready(&vm, "no-wait", STUBBORN, PATIENCE);
-        let pid = read_pid(&dir.join("ready"));
+        let pid = read_pid(&dir.path().join("ready"));
         vm.exec("conn:close()");
         // SAFETY: the connection does not kill or reap the program within PATIENCE.
         let alive = unsafe { libc::kill(pid, 0) } == 0;
@@ -637,7 +643,7 @@ mod tests {
     fn close_kills_a_stubborn_program() {
         let vm = vm();
         let dir = open_when_ready(&vm, "stubborn", STUBBORN, TERM_GRACE);
-        let pid = read_pid(&dir.join("ready"));
+        let pid = read_pid(&dir.path().join("ready"));
         vm.exec("conn:close()");
         // SAFETY: signal 0 only checks; the connection reaps the program once it kills it.
         let gone = wait_until(|| unsafe { libc::kill(pid, 0) } == -1);
@@ -650,7 +656,7 @@ mod tests {
         let vm = vm();
         let dir = open_when_ready(&vm, "collected", TIDY, PATIENCE);
         vm.exec("conn = nil; collectgarbage(); collectgarbage()");
-        assert!(wait_until(|| dir.join("cleaned").exists()));
+        assert!(wait_until(|| dir.path().join("cleaned").exists()));
     }
 
     #[cfg(unix)]
@@ -664,7 +670,7 @@ mod tests {
             vm.ops.clone(),
             vm.shared.clone(),
         ));
-        assert!(wait_until(|| dir.join("cleaned").exists()));
+        assert!(wait_until(|| dir.path().join("cleaned").exists()));
     }
 
     #[cfg(unix)]
@@ -681,12 +687,15 @@ mod tests {
     fn a_program_killed_from_outside_ends_the_connection() {
         let vm = vm();
         let dir = temp_dir("killed");
-        vm.lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
+        vm.lua
+            .globals()
+            .set("dir", dir.path().to_str().unwrap())
+            .unwrap();
         vm.exec(
             r#"conn = ttymap.process.open({ "sh", "-c",
                 'echo $$ > "$1/tmp"; mv "$1/tmp" "$1/pid"; exec sleep 30', "sh", dir })"#,
         );
-        let file = dir.join("pid");
+        let file = dir.path().join("pid");
         assert!(wait_until(|| file.exists()));
         let pid = read_pid(&file);
         // SAFETY: the connection has not reaped the program, so the pid is its own.

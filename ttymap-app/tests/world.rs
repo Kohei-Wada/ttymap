@@ -106,14 +106,16 @@ fn the_world_answers_as_the_frame_does() {
     let water = handle.ctl_eval(WATER).expect("water");
     assert_eq!(water, serde_json::json!([0, 0, 441]), "no water either");
 
-    let home = common::home("world");
-    common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
+    let tmp = common::home("world");
+
+    let home = tmp.path();
+    common::put_tile(home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
     let mut config = Config::default();
     config.render.terrain = false;
     let (width, height) = (200, 120);
     let mut engine = Engine::new(
         &config,
-        Some(&common::cache(&home)),
+        Some(&common::cache(home)),
         None,
         width,
         height,

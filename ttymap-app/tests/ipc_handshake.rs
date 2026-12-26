@@ -244,8 +244,9 @@ fn engine_worker_refuses_another_protocol_version() {
 #[test]
 #[cfg(unix)] // Windows finds its folders by API, not by `HOME` or XDG variables.
 fn engine_worker_asked_for_its_own_folders_caches_tiles_in_its_own() {
-    let home = common::home("own_folders");
-    let mut child = common::ttymap(&home)
+    let tmp = common::home("own_folders");
+    let home = tmp.path();
+    let mut child = common::ttymap(home)
         .arg("engine-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -268,7 +269,7 @@ fn engine_worker_asked_for_its_own_folders_caches_tiles_in_its_own() {
     }
     write_message(&mut stdin, &EngineCommand::Shutdown).expect("write Shutdown");
     assert!(child.wait().expect("wait").success());
-    assert!(common::cache(&home).is_dir(), "no cache under {home:?}");
+    assert!(common::cache(home).is_dir(), "no cache under {home:?}");
 }
 
 /// EOF on stdin before any command is a clean exit (parent gone /
@@ -368,9 +369,10 @@ fn engine_worker_sends_a_3d_frames_relief() {
     if common::rerun_offline("engine_worker_sends_a_3d_frames_relief") {
         return;
     }
-    let home = common::home("relief");
-    common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
-    let cache = common::cache(&home);
+    let tmp = common::home("relief");
+    let home = tmp.path();
+    common::put_tile(home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
+    let cache = common::cache(home);
     let mut config = Config::default();
     config.render.terrain = false;
     let (width, height) = (200, 120);
@@ -415,7 +417,7 @@ fn engine_worker_sends_a_3d_frames_relief() {
     assert!(want.0.is_some(), "the middle cell sees the ground");
     assert!(want.2.flatten().is_some(), "the tower has a roof");
 
-    let mut child = common::ttymap(&home)
+    let mut child = common::ttymap(home)
         .arg("engine-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
