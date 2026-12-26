@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use ttymap_engine::Config;
 use ttymap_engine::geo::LonLat;
 use ttymap_engine::ipc::{
-    EngineCommand, EngineEvent, Fill, PROTOCOL_VERSION, read_message, write_message,
+    EngineCommand, EngineEvent, Fill, Folders, PROTOCOL_VERSION, read_message, write_message,
 };
 use ttymap_engine::map::render::frame::MapFrame;
 use ttymap_engine::map::render::pipeline::DrawMode;
@@ -51,10 +51,9 @@ fn engine_worker_init_ready_shutdown_round_trip() {
         &EngineCommand::Init {
             version: PROTOCOL_VERSION,
             config: workerless_config(),
-            // `config.cache.tiles == false`, so a `None` cache_dir
-            // is semantically correct — engine never touches disk.
-            cache_dir: None,
-            areas_dir: None,
+            // `config.cache.tiles == false`, so no cache folder is
+            // semantically correct — engine never touches disk.
+            folders: Default::default(),
             width: 156,
             height: 84,
             theme: ThemeId::Dark,
@@ -166,8 +165,7 @@ fn engine_worker_draws_in_the_users_colors() {
     let init = EngineCommand::Init {
         version: PROTOCOL_VERSION,
         config,
-        cache_dir: None,
-        areas_dir: None,
+        folders: Default::default(),
         width: 156,
         height: 84,
         theme: ThemeId::Dark,
@@ -226,8 +224,7 @@ fn engine_worker_refuses_another_protocol_version() {
     let init = EngineCommand::Init {
         version: PROTOCOL_VERSION + 1,
         config: workerless_config(),
-        cache_dir: None,
-        areas_dir: None,
+        folders: Default::default(),
         width: 156,
         height: 84,
         theme: ThemeId::Dark,
@@ -240,6 +237,38 @@ fn engine_worker_refuses_another_protocol_version() {
     }
     let status = child.wait().expect("wait");
     assert_eq!(status.code(), Some(1));
+}
+
+/// An engine started on another machine keeps its tiles in that
+/// machine's cache, not under a path the parent sent.
+#[test]
+#[cfg(unix)] // Windows finds its folders by API, not by `HOME` or XDG variables.
+fn engine_worker_asked_for_its_own_folders_caches_tiles_in_its_own() {
+    let home = common::home("own_folders");
+    let mut child = common::ttymap(&home)
+        .arg("engine-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn engine-worker");
+    let mut stdin = child.stdin.take().expect("child stdin");
+    let mut stdout = child.stdout.take().expect("child stdout");
+    let init = EngineCommand::Init {
+        version: PROTOCOL_VERSION,
+        config: Config::default(),
+        folders: Folders::Own { cache: true },
+        width: 156,
+        height: 84,
+        theme: ThemeId::Dark,
+    };
+    write_message(&mut stdin, &init).expect("write Init");
+    match read_message(&mut stdout).expect("read EngineEvent") {
+        EngineEvent::Ready { .. } => {}
+        other => panic!("expected Ready, got {other:?}"),
+    }
+    write_message(&mut stdin, &EngineCommand::Shutdown).expect("write Shutdown");
+    assert!(child.wait().expect("wait").success());
+    assert!(common::cache(&home).is_dir(), "no cache under {home:?}");
 }
 
 /// EOF on stdin before any command is a clean exit (parent gone /
@@ -283,8 +312,7 @@ fn engine_worker_exits_when_a_frame_is_too_large_to_send() {
     let init = EngineCommand::Init {
         version: PROTOCOL_VERSION,
         config: workerless_config(),
-        cache_dir: None,
-        areas_dir: None,
+        folders: Default::default(),
         width,
         height,
         theme: ThemeId::Dark,
@@ -398,8 +426,10 @@ fn engine_worker_sends_a_3d_frames_relief() {
     let init = EngineCommand::Init {
         version: PROTOCOL_VERSION,
         config,
-        cache_dir: Some(cache),
-        areas_dir: None,
+        folders: Folders::Given {
+            cache: Some(cache),
+            areas: None,
+        },
         width,
         height,
         theme: ThemeId::Dark,

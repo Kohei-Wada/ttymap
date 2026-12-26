@@ -36,9 +36,18 @@ impl Command {
     pub fn run(self, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::error::Error>> {
         match self {
             Self::Snap(args) => snap::run(*args, dirs),
-            Self::EngineWorker => ttymap_engine::run_as_subprocess(),
+            Self::EngineWorker => ttymap_engine::run_as_subprocess(own_folders(dirs.as_ref())),
             #[cfg(unix)]
             Self::Ctl(args) => ctl::run(args),
         }
+    }
+}
+
+/// This machine's tile cache and saved areas, for an engine asked to
+/// use its own.
+pub fn own_folders(dirs: Option<&AppDirs>) -> ttymap_engine::OwnFolders {
+    ttymap_engine::OwnFolders {
+        cache: dirs.map(|d| d.cache.clone()),
+        areas: dirs.map(AppDirs::areas),
     }
 }

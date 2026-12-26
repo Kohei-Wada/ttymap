@@ -2,7 +2,8 @@
 //! engine-worker` subprocess.
 //!
 //! Pure transport: spawns the same binary as a child via
-//! `Command::new(current_exe).arg("engine-worker")`, pipes a postcard-
+//! `Command::new(current_exe).arg("engine-worker")`, or the program
+//! `ttymap.opt.runtime.engine_command` names, pipes a postcard-
 //! framed [`EngineCommand`] / [`EngineEvent`] stream over
 //! stdin/stdout, and exposes thin `send_*` methods that the App
 //! calls after mutating its own state.
@@ -20,16 +21,16 @@
 //! full multi-process design.
 
 use std::collections::BTreeSet;
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ttymap_engine::Config as EngineConfig;
 use ttymap_engine::ipc::{
-    EngineCommand, EngineEvent, Fill, PROTOCOL_VERSION, read_message, write_message,
+    EngineCommand, EngineEvent, Fill, Folders, PROTOCOL_VERSION, read_message, write_message,
 };
 use ttymap_engine::map::Viewport;
 use ttymap_engine::map::render::objects::ObjectOp;
@@ -43,6 +44,10 @@ use crate::record::Recorder;
 /// How long [`EngineHandle::teardown`] waits for a cooperative exit
 /// before killing the child. A clean exit takes milliseconds.
 const KILL_DEADLINE: Duration = Duration::from_secs(1);
+
+/// How long a new engine has to answer `Init`: a host that is not
+/// there must not hold the app.
+const READY_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 
 /// Errors surfaced from [`EngineHandle::spawn`] / [`EngineHandle::restart`].
 /// Anything that happens after a successful connect (writer / reader
@@ -58,8 +63,11 @@ pub enum EngineHandleError {
     Handshake(io::Error),
     /// Child emitted an `EngineEvent::Error` before Ready.
     Subprocess(String),
-    /// Child closed stdout before sending Ready.
-    UnexpectedEof,
+    /// Child closed stdout before sending Ready, with the last lines
+    /// an engine command wrote to stderr.
+    UnexpectedEof(String),
+    /// No Ready within the deadline; the child was killed.
+    NoAnswer(Duration, String),
 }
 
 impl std::fmt::Display for EngineHandleError {
@@ -68,8 +76,15 @@ impl std::fmt::Display for EngineHandleError {
             Self::CurrentExe(e) => write!(f, "resolve current exe: {e}"),
             Self::Spawn(e) => write!(f, "spawn engine-worker: {e}"),
             Self::Handshake(e) => write!(f, "engine-worker handshake I/O: {e}"),
-            Self::Subprocess(msg) => write!(f, "engine-worker reported error: {msg}"),
-            Self::UnexpectedEof => write!(f, "engine-worker exited before Ready"),
+            Self::Subprocess(msg) => write!(
+                f,
+                "engine-worker reported error: {msg} (this is ttymap {})",
+                env!("CARGO_PKG_VERSION")
+            ),
+            Self::UnexpectedEof(said) => write!(f, "engine-worker exited before Ready{said}"),
+            Self::NoAnswer(deadline, said) => {
+                write!(f, "engine-worker did not answer within {deadline:?}{said}")
+            }
         }
     }
 }
@@ -111,7 +126,7 @@ pub struct EngineHandle {
     // re-supplying what doesn't change across a restart. The view
     // (width / height / theme) *does* change, so `restart` takes those.
     config: EngineConfig,
-    dirs: EngineDirs,
+    place: EnginePlace,
     event_tx: mpsc::Sender<AppEvent>,
     /// What `set_labels_visible` and `set_layer_visible` hid, sent
     /// again to a restarted engine.
@@ -128,13 +143,30 @@ pub struct EngineDirs {
     pub areas: Option<std::path::PathBuf>,
 }
 
+/// Where the engine runs.
+#[derive(Clone, Debug)]
+pub enum EnginePlace {
+    /// This binary's `engine-worker`, keeping tiles in these folders.
+    Here(EngineDirs),
+    /// What `ttymap.opt.runtime.engine_command` starts, perhaps on
+    /// another machine, so with that machine's folders; `cache` false
+    /// keeps no tiles on disk.
+    Command { words: Vec<String>, cache: bool },
+}
+
+impl Default for EnginePlace {
+    fn default() -> Self {
+        Self::Here(EngineDirs::default())
+    }
+}
+
 impl EngineHandle {
     /// Spawn the engine-worker child, run the Init handshake, and
     /// return a handle wired to App's event channel. Blocks until
     /// the child emits Ready or exits with an error.
     pub fn spawn(
         config: &EngineConfig,
-        dirs: EngineDirs,
+        place: EnginePlace,
         width: usize,
         height: usize,
         theme: ThemeId,
@@ -144,7 +176,7 @@ impl EngineHandle {
         let recorder = recorder.map(Arc::new);
         let conn = connect(
             config,
-            dirs.clone(),
+            place.clone(),
             width,
             height,
             theme,
@@ -159,7 +191,7 @@ impl EngineHandle {
             reader: Some(conn.reader),
             shutting_down: Some(conn.shutting_down),
             config: config.clone(),
-            dirs,
+            place,
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
@@ -177,7 +209,7 @@ impl EngineHandle {
             reader: None,
             shutting_down: None,
             config: EngineConfig::default(),
-            dirs: EngineDirs::default(),
+            place: EnginePlace::default(),
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
@@ -213,7 +245,7 @@ impl EngineHandle {
         self.teardown();
         let conn = connect(
             &self.config,
-            self.dirs.clone(),
+            self.place.clone(),
             width,
             height,
             theme,
@@ -364,23 +396,50 @@ impl Drop for EngineHandle {
 /// [`EngineHandle::spawn`] and [`EngineHandle::restart`].
 fn connect(
     config: &EngineConfig,
-    dirs: EngineDirs,
+    place: EnginePlace,
     width: usize,
     height: usize,
     theme: ThemeId,
     event_tx: mpsc::Sender<AppEvent>,
     recorder: Option<Arc<Recorder>>,
 ) -> Result<Connection, EngineHandleError> {
-    let exe = std::env::current_exe().map_err(EngineHandleError::CurrentExe)?;
-    let mut child = Command::new(exe)
-        .args(crate::logging::worker_args(log::max_level()))
-        // child stderr → parent stderr so engine-side panics or
-        // log messages are visible in the user's terminal session.
-        .stderr(Stdio::inherit())
+    let (mut command, folders) = match place {
+        EnginePlace::Here(dirs) => {
+            let exe = std::env::current_exe().map_err(EngineHandleError::CurrentExe)?;
+            let mut command = Command::new(exe);
+            command
+                .args(crate::logging::worker_args(log::max_level()))
+                // child stderr → parent stderr so engine-side panics or
+                // log messages are visible in the user's terminal session.
+                .stderr(Stdio::inherit());
+            let folders = Folders::Given {
+                cache: dirs.cache,
+                areas: dirs.areas,
+            };
+            (command, folders)
+        }
+        EnginePlace::Command { words, cache } => {
+            let (program, args) = words.split_first().ok_or_else(|| {
+                EngineHandleError::Spawn(io::Error::other("the engine command is empty"))
+            })?;
+            let mut command = Command::new(program);
+            command.args(args).stderr(Stdio::piped());
+            without_terminal(&mut command);
+            (command, Folders::Own { cache })
+        }
+    };
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(EngineHandleError::Spawn)?;
+        .map_err(|e| {
+            let program = command.get_program().to_string_lossy();
+            EngineHandleError::Spawn(io::Error::new(e.kind(), format!("{program}: {e}")))
+        })?;
+    let said = child
+        .stderr
+        .take()
+        .map(|stderr| Said::watch(stderr, event_tx.clone()));
 
     let mut child_stdin = BufWriter::new(
         child
@@ -395,16 +454,12 @@ fn connect(
             .ok_or_else(|| EngineHandleError::Spawn(io::Error::other("missing stdout")))?,
     );
 
-    // Init handshake. Send Init synchronously, then drain events
-    // until Ready arrives. Anything before Ready is unexpected
-    // (the worker only emits Ready / Error / FrameReady — and
-    // FrameReady can't fire before render thread starts, which
-    // is after Ready).
+    // Init handshake. Send Init, then wait (on the reader thread, up
+    // to `READY_DEADLINE`) for Ready.
     let init = EngineCommand::Init {
         version: PROTOCOL_VERSION,
         config: config.clone(),
-        cache_dir: dirs.cache,
-        areas_dir: dirs.areas,
+        folders,
         width,
         height,
         theme,
@@ -416,31 +471,51 @@ fn connect(
         .and_then(|()| child_stdin.flush())
         .map_err(EngineHandleError::Handshake)?;
 
-    let attribution = loop {
-        let ev: EngineEvent = read_message(&mut child_stdout).map_err(|e| match e.kind() {
-            io::ErrorKind::UnexpectedEof => EngineHandleError::UnexpectedEof,
-            _ => EngineHandleError::Handshake(e),
-        })?;
-        match ev {
-            EngineEvent::Ready { attribution } => break attribution,
-            EngineEvent::Error(msg) => return Err(EngineHandleError::Subprocess(msg)),
-            _ => {
-                // Tolerate spurious events; loop back.
+    let shutting_down = Arc::new(AtomicBool::new(false));
+    let reader_flag = shutting_down.clone();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let reader = thread::Builder::new()
+        .name("ttymap-engine-reader".into())
+        .spawn(move || {
+            let ready = await_ready(&mut child_stdout);
+            let started = ready.is_ok();
+            if ready_tx.send(ready).is_ok() && started {
+                reader_loop(child_stdout, event_tx, reader_flag);
             }
+        })
+        .map_err(|e| EngineHandleError::Spawn(io::Error::other(e.to_string())))?;
+    let ready = ready_rx
+        .recv_timeout(READY_DEADLINE)
+        .unwrap_or(Err(EngineHandleError::NoAnswer(
+            READY_DEADLINE,
+            String::new(),
+        )));
+    let attribution = match ready {
+        Ok(attribution) => attribution,
+        Err(e) => {
+            // A stuck child may never close its stdout, so the reader is
+            // left to end with it rather than joined.
+            let deadline = match e {
+                EngineHandleError::NoAnswer(..) => Duration::ZERO,
+                _ => KILL_DEADLINE,
+            };
+            reap_within(&mut child, deadline);
+            let said = said.map(Said::after_exit).unwrap_or_default();
+            return Err(match e {
+                EngineHandleError::UnexpectedEof(_) => EngineHandleError::UnexpectedEof(said),
+                EngineHandleError::NoAnswer(d, _) => EngineHandleError::NoAnswer(d, said),
+                e => e,
+            });
         }
     };
+    if let Some(said) = said {
+        said.ready();
+    }
 
     let (command_tx, command_rx) = mpsc::channel::<EngineCommand>();
     let writer = thread::Builder::new()
         .name("ttymap-engine-writer".into())
         .spawn(move || writer_loop(child_stdin, command_rx, recorder))
-        .map_err(|e| EngineHandleError::Spawn(io::Error::other(e.to_string())))?;
-
-    let shutting_down = Arc::new(AtomicBool::new(false));
-    let reader_flag = shutting_down.clone();
-    let reader = thread::Builder::new()
-        .name("ttymap-engine-reader".into())
-        .spawn(move || reader_loop(child_stdout, event_tx, reader_flag))
         .map_err(|e| EngineHandleError::Spawn(io::Error::other(e.to_string())))?;
 
     Ok(Connection {
@@ -451,6 +526,97 @@ fn connect(
         reader,
         shutting_down,
     })
+}
+
+/// Read events until Ready, the attribution it carries. Anything
+/// before Ready is unexpected (the worker only emits Ready / Error /
+/// FrameReady — and FrameReady can't fire before render thread
+/// starts, which is after Ready).
+fn await_ready(stdout: &mut impl Read) -> Result<Option<String>, EngineHandleError> {
+    loop {
+        let ev: EngineEvent = read_message(stdout).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => EngineHandleError::UnexpectedEof(String::new()),
+            _ => EngineHandleError::Handshake(e),
+        })?;
+        match ev {
+            EngineEvent::Ready { attribution } => return Ok(attribution),
+            EngineEvent::Error(msg) => return Err(EngineHandleError::Subprocess(msg)),
+            _ => {
+                // Tolerate spurious events; loop back.
+            }
+        }
+    }
+}
+
+/// Keep an engine command from reading the terminal: ssh asking for a
+/// password would draw over the map and take the keys.
+fn without_terminal(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `setsid` is async-signal-safe and touches no memory.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
+/// What an engine command writes to stderr: kept until Ready, to
+/// explain a failed start, and shown as engine errors after.
+struct Said {
+    lines: Arc<Mutex<Vec<String>>>,
+    ready: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+}
+
+impl Said {
+    fn watch(stderr: impl Read + Send + 'static, event_tx: mpsc::Sender<AppEvent>) -> Self {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let ready = Arc::new(AtomicBool::new(false));
+        let (kept, shown) = (lines.clone(), ready.clone());
+        let thread = thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                log::warn!("engine-worker: {line}");
+                if shown.load(Ordering::Relaxed) {
+                    if event_tx.send(AppEvent::EngineError(line)).is_err() {
+                        return;
+                    }
+                } else if let Ok(mut kept) = kept.lock() {
+                    kept.push(line);
+                }
+            }
+        });
+        Self {
+            lines,
+            ready,
+            thread,
+        }
+    }
+
+    fn ready(self) {
+        self.ready.store(true, Ordering::Relaxed);
+    }
+
+    /// The last lines written, once the child has exited (or a moment
+    /// after, if something else holds its stderr), as `": a; b"`.
+    fn after_exit(self) -> String {
+        let deadline = Instant::now() + KILL_DEADLINE;
+        while !self.thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
+        let last = &lines[lines.len().saturating_sub(3)..];
+        if last.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", last.join("; "))
+        }
+    }
 }
 
 /// Wait up to `timeout` for `child` to exit, then kill and reap it.
@@ -551,12 +717,72 @@ mod tests {
             })),
             shutting_down: Some(shutting_down),
             config: EngineConfig::default(),
-            dirs: EngineDirs::default(),
+            place: EnginePlace::default(),
             event_tx,
             labels_hidden: false,
             hidden_layers: BTreeSet::new(),
             recorder: None,
         }
+    }
+
+    /// Start an engine with the command `words`.
+    fn start(words: &[&str]) -> Result<EngineHandle, EngineHandleError> {
+        let (tx, _rx) = mpsc::channel();
+        EngineHandle::spawn(
+            &EngineConfig::default(),
+            EnginePlace::Command {
+                words: words.iter().map(|w| w.to_string()).collect(),
+                cache: false,
+            },
+            8,
+            8,
+            ThemeId::default(),
+            tx,
+            None,
+        )
+    }
+
+    fn start_error(words: &[&str]) -> EngineHandleError {
+        match start(words) {
+            Ok(_) => panic!("{words:?} started an engine"),
+            Err(e) => e,
+        }
+    }
+
+    #[test]
+    fn an_engine_command_that_is_not_there_is_named() {
+        let e = start_error(&["ttymap-no-such-command", "engine-worker"]).to_string();
+        assert!(e.contains("ttymap-no-such-command"), "{e}");
+    }
+
+    #[test]
+    fn an_engine_command_that_fails_says_why() {
+        let e = start_error(&[
+            "sh",
+            "-c",
+            "echo 'far: Permission denied (publickey).' >&2; exit 255",
+        ])
+        .to_string();
+        assert!(e.contains("far: Permission denied (publickey)."), "{e}");
+    }
+
+    #[test]
+    fn an_engine_command_that_never_answers_is_given_up_on() {
+        let started = Instant::now();
+        let e = start_error(&["sleep", "30"]);
+        assert!(matches!(e, EngineHandleError::NoAnswer(..)), "{e}");
+        assert!(started.elapsed() < READY_DEADLINE + KILL_DEADLINE, "{e}");
+    }
+
+    #[test]
+    fn an_engine_command_cannot_read_the_terminal() {
+        let e = start_error(&[
+            "sh",
+            "-c",
+            "if (: </dev/tty) 2>/dev/null; then echo has a terminal >&2; else echo no terminal >&2; fi; exit 1",
+        ])
+        .to_string();
+        assert!(e.contains("no terminal"), "{e}");
     }
 
     #[test]

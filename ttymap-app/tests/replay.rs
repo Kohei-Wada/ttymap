@@ -44,8 +44,7 @@ fn record_with(path: &Path, over: impl Fn(&Recorder, usize)) {
     recorder.write(&EngineCommand::Init {
         version: PROTOCOL_VERSION,
         config: Default::default(),
-        cache_dir: None,
-        areas_dir: None,
+        folders: Default::default(),
         width,
         height,
         theme: Default::default(),
