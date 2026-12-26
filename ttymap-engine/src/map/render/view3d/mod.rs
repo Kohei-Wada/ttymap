@@ -799,6 +799,7 @@ impl View3dRenderer {
         relief: Relief,
     ) -> MapFrame {
         let (vp, view, renderer, objects, time) = (f.vp, f.view, f.renderer, f.objects, f.time);
+        let relief = Arc::new(relief);
         let world = self.clock.unwrap_or(time);
         let (width, height) = (renderer.width(), renderer.height());
         let z = at.z;
@@ -877,6 +878,7 @@ impl View3dRenderer {
                 }
             }
         }
+        let shadowed = world::World::ground(z, relief.clone());
         let ground = MarkGround {
             place: Place {
                 cam: &cam,
@@ -887,6 +889,7 @@ impl View3dRenderer {
             truecolor,
             shades: &shades,
             daylight,
+            world: &shadowed,
             eye: cam.eye.then(|| marks::Eye {
                 at: vp.center,
                 high: relief.rise.max(f64::from(camera::EYE_CLEAR)),
@@ -1021,6 +1024,22 @@ impl View3dRenderer {
                 }
             }
         }
+        if objects.models().any(|m| m.shadow) {
+            let dots = self.strips.iter().flat_map(|s| s.layers.shadow_dots());
+            let models = self.strips.iter().flat_map(|s| s.layers.model_dots());
+            let black = Color::Rgb([0, 0, 0]);
+            pack::shadow(&mut cells, cols, width, dots, models.copied(), |c, t| {
+                let step = (t * NIGHT_STEPS).round() as u8;
+                if truecolor {
+                    mix(c, black, t)
+                } else {
+                    *self
+                        .nights
+                        .entry((c, black, step))
+                        .or_insert_with(|| mix(c, black, f32::from(step) / NIGHT_STEPS))
+                }
+            });
+        }
         if objects.models().any(|m| !m.faces.is_empty()) {
             let dots = self.strips.iter().flat_map(|s| s.layers.shaped_dots());
             pack::halo(&mut cells, cols, width, dots.copied(), colors.water);
@@ -1064,7 +1083,7 @@ impl View3dRenderer {
             heading: view.heading,
             view3d: Some(view),
             aspect: vp.aspect,
-            relief: Some(Arc::new(relief)),
+            relief: Some(relief),
             credits: None,
             labels: placed,
             places: Vec::new(),

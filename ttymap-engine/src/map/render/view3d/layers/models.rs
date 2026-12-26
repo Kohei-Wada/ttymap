@@ -5,6 +5,7 @@ use super::super::camera::Dot;
 use super::lines::dot_depth;
 use super::{Layers, SLACK, ceil, floor};
 use crate::theme::Color;
+use std::ops::Range;
 
 /// How far, in inverse depth, a model's face may stand in front of
 /// its own edges before it hides them.
@@ -48,51 +49,56 @@ impl Layers {
     /// A triangle of a model's face, hidden behind nearer terrain and
     /// models' faces.
     pub(in crate::map::render::view3d) fn model_face(&mut self, k: [Dot; 3], fill: Color) {
-        let [a, b, c] = k;
-        let x0 = a.0.min(b.0).min(c.0);
-        let x1 = a.0.max(b.0).max(c.0);
-        let y0 = a.1.min(b.1).min(c.1);
-        let y1 = a.1.max(b.1).max(c.1);
-        if x1 < 0.0 || y1 < 0.0 || x0 >= self.w as f32 || y0 >= self.h as f32 {
-            return;
-        }
-        let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-        if area.abs() < 1e-6 {
-            return;
-        }
-        let inv = 1.0 / area;
-        let c0 = ceil(x0 - 0.5).max(0) as usize;
-        let c1 = floor(x1 - 0.5).min(self.w as isize - 1);
-        let r0 = ceil(y0 - 0.5).max(self.strip.start as isize) as usize;
-        let r1 = floor(y1 - 0.5).min(self.strip.end as isize - 1);
-        if c1 < c0 as isize || r1 < r0 as isize {
-            return;
-        }
-        for r in r0..r1 as usize + 1 {
-            let py = r as f32 + 0.5;
-            let row = (r - self.strip.start) * self.w;
-            for col in c0..c1 as usize + 1 {
-                let px = col as f32 + 0.5;
-                let wa = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) * inv;
-                let wb = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) * inv;
-                let wc = 1.0 - wa - wb;
-                if wa < -1e-4 || wb < -1e-4 || wc < -1e-4 {
-                    continue;
-                }
-                let near = wa * a.2 + wb * b.2 + wc * c.2;
-                let i = row + col;
-                if near <= self.mnear[i] || near < self.ground[i].max(self.near[i]) * (1.0 - SLACK)
-                {
-                    continue;
-                }
-                if self.mnear[i] == 0.0 {
-                    self.models.push(i + self.base);
-                    self.shaped.push(i + self.base);
-                }
-                self.mnear[i] = near;
-                self.mface[i] = fill;
+        tri_dots(k, self.w, self.h, self.strip.clone(), |i, near| {
+            if near <= self.mnear[i] || near < self.ground[i].max(self.near[i]) * (1.0 - SLACK) {
+                return;
             }
+            if self.mnear[i] == 0.0 {
+                self.models.push(i + self.base);
+                self.shaped.push(i + self.base);
+            }
+            self.mnear[i] = near;
+            self.mface[i] = fill;
+        });
+    }
+
+    /// A triangle of a model's shadow lying on the ground, `dark` darkness,
+    /// hidden behind nearer terrain and buildings.
+    pub(in crate::map::render::view3d) fn shadow_face(&mut self, k: [Dot; 3], dark: u8) {
+        tri_dots(k, self.w, self.h, self.strip.clone(), |i, near| {
+            self.shade_dot(i, near, dark);
+        });
+    }
+
+    /// A line of a model's shadow lying on the ground, as `shadow_face`.
+    pub(in crate::map::render::view3d) fn shadow_line(&mut self, a: Dot, b: Dot, dark: u8) {
+        let mut hits = Vec::new();
+        let w = self.w;
+        self.walk((a.0, a.1), (b.0, b.1), |i, t| {
+            hits.push((i - self.base, dot_depth(w, a, b, i, t)));
+        });
+        for (k, near) in hits {
+            self.shade_dot(k, near, dark);
         }
+    }
+
+    fn shade_dot(&mut self, k: usize, near: f32, dark: u8) {
+        if near < self.ground[k].max(self.near[k]) * (1.0 - SLACK) {
+            return;
+        }
+        if self.shadow[k] == 0 {
+            self.shadowed.push(k + self.base);
+        }
+        self.shadow[k] = self.shadow[k].max(dark);
+    }
+
+    /// Canvas dots a shadow falls on, and how dark.
+    pub(in crate::map::render::view3d) fn shadow_dots(
+        &self,
+    ) -> impl Iterator<Item = (usize, u8)> + '_ {
+        self.shadowed
+            .iter()
+            .map(|&i| (i, self.shadow[i - self.base]))
     }
 
     /// Canvas dots a model shows on, in front of what is behind it.
@@ -147,6 +153,45 @@ pub(in crate::map::render::view3d) fn grow_shapes(strips: &mut [&mut Layers]) {
                     todo.push(n);
                 }
             }
+        }
+    }
+}
+
+/// Each dot of rows `strip` of a `w` by `h` canvas inside triangle `k`,
+/// as its index in the strip and its inverse depth.
+fn tri_dots(k: [Dot; 3], w: usize, h: usize, strip: Range<usize>, mut dot: impl FnMut(usize, f32)) {
+    let [a, b, c] = k;
+    let x0 = a.0.min(b.0).min(c.0);
+    let x1 = a.0.max(b.0).max(c.0);
+    let y0 = a.1.min(b.1).min(c.1);
+    let y1 = a.1.max(b.1).max(c.1);
+    if x1 < 0.0 || y1 < 0.0 || x0 >= w as f32 || y0 >= h as f32 {
+        return;
+    }
+    let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    if area.abs() < 1e-6 {
+        return;
+    }
+    let inv = 1.0 / area;
+    let c0 = ceil(x0 - 0.5).max(0) as usize;
+    let c1 = floor(x1 - 0.5).min(w as isize - 1);
+    let r0 = ceil(y0 - 0.5).max(strip.start as isize) as usize;
+    let r1 = floor(y1 - 0.5).min(strip.end as isize - 1);
+    if c1 < c0 as isize || r1 < r0 as isize {
+        return;
+    }
+    for r in r0..r1 as usize + 1 {
+        let py = r as f32 + 0.5;
+        let row = (r - strip.start) * w;
+        for col in c0..c1 as usize + 1 {
+            let px = col as f32 + 0.5;
+            let wa = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) * inv;
+            let wb = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) * inv;
+            let wc = 1.0 - wa - wb;
+            if wa < -1e-4 || wb < -1e-4 || wc < -1e-4 {
+                continue;
+            }
+            dot(row + col, wa * a.2 + wb * b.2 + wc * c.2);
         }
     }
 }

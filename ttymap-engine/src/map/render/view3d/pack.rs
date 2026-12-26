@@ -166,6 +166,39 @@ pub(super) fn halo(
     }
 }
 
+/// Darken the cells models' shadows fall on, `dots` (canvas dots, `w` a
+/// row, and their darkness), with `dark`: in full where they cover half
+/// the cell. Cells a model shows on, its `models` dots, keep their colors.
+pub(super) fn shadow(
+    cells: &mut [MapCell],
+    cols: usize,
+    w: usize,
+    dots: impl Iterator<Item = (usize, u8)>,
+    models: impl Iterator<Item = usize>,
+    mut dark: impl FnMut(Color, f32) -> Color,
+) {
+    let cell = |i: usize| i / w / 4 * cols + i % w / 2;
+    let mut sums: std::collections::HashMap<usize, (u32, u8)> = std::collections::HashMap::new();
+    for (i, d) in dots {
+        let s = sums.entry(cell(i)).or_default();
+        *s = (s.0 + u32::from(d), s.1.max(d));
+    }
+    for i in models {
+        sums.remove(&cell(i));
+    }
+    for (k, (sum, most)) in sums {
+        let Some(c) = cells.get_mut(k) else {
+            continue;
+        };
+        let t = (sum as f32 / 4.0).min(f32::from(most)) / 255.0;
+        for c in [&mut c.fg, &mut c.bg] {
+            if *c != Color::NONE {
+                *c = dark(*c, t);
+            }
+        }
+    }
+}
+
 /// A cell a model's faces touch: they hide the map in all of it. With
 /// `sextants`, a cell on the outline shows what the model covers in
 /// sextants of the fill on what is behind. Otherwise, and inside, the

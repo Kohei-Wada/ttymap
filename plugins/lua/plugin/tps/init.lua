@@ -22,7 +22,6 @@ local plane = require("plugin.tps.plane")
 local dials = require("plugin.tps.dials")
 local flame = require("plugin.tps.flame")
 local splash = require("plugin.tps.splash")
-local shadow = require("plugin.tps.shadow")
 
 -- Degrees the camera looks down at the aircraft.
 local LOOK_DOWN = 15
@@ -307,7 +306,6 @@ local function stop(reason, yielded)
     if s.model then s.model:remove() end
     flame.clear(s.flame)
     splash.clear(s.splash)
-    shadow.clear(s.shadow)
     if s.follower:active() then s.follower:stop() end
     if not yielded then ttymap.map.set_camera(RELEASE) end
     say(s.kind.aircraft, reason or "off")
@@ -341,6 +339,7 @@ local function place(s, frame, p)
             segments = s.kind.aircraft[want],
             color = s.kind.color,
             sea = true,
+            shadow = true,
             faces = want == "shape" and s.kind.aircraft.faces or nil,
             face_colors = want == "shape" and s.kind.aircraft.faces and s.kind.face_colors or nil,
             lon = p.lon,
@@ -702,7 +701,6 @@ local function tick(frame, dt)
         flame.clear(s.flame)
     end
     splash.step(s.splash, p, s.flight.speed, s.kind.span, dt)
-    shadow.step(s.shadow, frame, a, s.kind.span, p)
     hud(s, frame, dt)
     if new then tell(watchers.change, s.flight) end
     tell(watchers.step, s.flight, frame)
@@ -835,7 +833,6 @@ local function start(e)
         dials = dials.new(),
         flame = flame.new(),
         splash = splash.new(),
-        shadow = shadow.new(),
     }
     s.follower = ttymap.map.follow({
         on_cancel = function() stop("yielded to the map", true) end,

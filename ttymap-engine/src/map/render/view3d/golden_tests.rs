@@ -426,6 +426,7 @@ fn models() -> Objects {
                 faces: std::sync::Arc::from([]),
                 face_colors: std::sync::Arc::from([]),
                 unlit: false,
+                shadow: false,
             }),
         });
     objects.apply(ops);
@@ -2818,6 +2819,7 @@ fn model_by_eye(at: LonLat, high: f64, ahead: f64, on_ground: bool) -> Objects {
             faces: Arc::from([]),
             face_colors: Arc::from([]),
             unlit: false,
+            shadow: false,
         }),
     }]);
     objects
@@ -2958,6 +2960,7 @@ fn model_on_ball(at: LonLat, ahead: f64, alt: f64, scale: f32) -> Objects {
             faces: Arc::from([]),
             face_colors: Arc::from([]),
             unlit: false,
+            shadow: false,
         }),
     }]);
     objects
@@ -3521,6 +3524,7 @@ fn stars_stay_behind_a_model_and_a_label() {
             ]]),
             face_colors: Arc::from([]),
             unlit: false,
+            shadow: false,
         }),
     }]);
     let objects: &'static Objects = Box::leak(Box::new(objects));
@@ -3727,6 +3731,7 @@ fn chased(at: LonLat, alt: f64, heading: f64, pitch: f64, away: f64) -> Vec<usiz
             faces: Arc::from([]),
             face_colors: Arc::from([]),
             unlit: false,
+            shadow: false,
         }),
     }]);
     let at = Fixture {
