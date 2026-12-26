@@ -2,7 +2,9 @@
 //! band's and the far ground's, thinning out into the fog.
 
 use super::bridges::Known;
-use super::camera::{CORNERS, Camera, Placement, ROUNDING, Surface, clip, cross_near, hypot};
+use super::camera::{
+    CORNERS, Camera, Placement, ROUNDING, Surface, box_outside, clip, cross_near, hypot,
+};
 use super::cover::Patch;
 use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
 use super::fog::Fog;
@@ -299,6 +301,39 @@ fn past(
     let least = cam.depth(y, z) - r * cam.cos_p.abs();
     let size = y.abs() + r + (z - cam.zp).abs() + cam.dist * (1.0 + end);
     least - ROUNDING * size > cam.dist * end
+}
+
+/// Whether no dot of the segment from `a` to `b` (tile units) short of
+/// `end` camera distances can be on screen, however high the ground
+/// under it. Every point of it lies in a box: within `r` of its middle
+/// across, and up and down between the lowest ground of `lift`'s grid
+/// dropped the most the earth's curve drops anything that far out and
+/// the highest dropped the least. The box being wholly outside one side
+/// of the view, its corners all are; slack for rounding.
+fn unseen(
+    cam: &Camera,
+    place: Placement,
+    lift: Option<TileGround<'_>>,
+    a: [f32; 2],
+    b: [f32; 2],
+    end: f32,
+) -> bool {
+    let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    let half = hypot(b[0] - a[0], b[1] - a[1]) / 2.0;
+    let r = place.stretch(middle, half) * half;
+    let [x, y] = place.ground(cam, middle);
+    let (lo, hi) = match lift.and_then(|g| Some((g.grid?, g.pivot))) {
+        Some((g, pivot)) => (g.lo - pivot, g.hi - pivot),
+        None => (0.0, 0.0),
+    };
+    let bend = cam.bend();
+    let from = hypot(x, y + bend.back);
+    let drop = |d: f32| d * d / (2.0 * bend.r) - bend.base;
+    let (lo, hi) = (lo - drop(from + r), hi - drop((from - r).max(0.0)));
+    let slack = ROUNDING * (hypot(x, y) + r + lo.abs().max(hi.abs()) + cam.dist * (1.0 + end));
+    let r = r + slack;
+    let square = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[u, v]| [x + u, y + v]);
+    box_outside(cam, &square, lo - slack, hi + slack, cam.dist * end)
 }
 
 /// Inverse depth as `a*x + b*y + c` through the first three points of
@@ -818,7 +853,9 @@ impl<O: Out> Painter<O> {
         } = way;
         let (near, far) = (part != Part::Beyond, part != Part::Near);
         let carried = far && cut.is_some() && fog.is_some();
-        if !carried && (!near || past(cam, place, lift, a, b, end)) {
+        if !carried
+            && (!near || past(cam, place, lift, a, b, end) || unseen(cam, place, lift, a, b, end))
+        {
             return;
         }
         let Some(lift) = lift else {
@@ -1191,6 +1228,208 @@ mod tests {
         assert!(
             left_out > kept / 10 && kept > left_out / 10,
             "{left_out} {kept}"
+        );
+    }
+
+    /// Whether any dot of the segment from `a` to `b` falls on the
+    /// canvas, cut and clipped as `way_segment` draws it short of `end`.
+    fn shows(
+        cam: &Camera,
+        place: Placement,
+        lift: Option<TileGround<'_>>,
+        (a, b): ([f32; 2], [f32; 2]),
+        end: f32,
+    ) -> bool {
+        use super::super::camera::Dot;
+        use super::super::terrain::{bent, pieces, reach, split};
+        let on = |d: Option<(Dot, Dot)>| {
+            d.is_some_and(|(p, q)| {
+                let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+                for (d, lo, hi) in [
+                    (q.0 - p.0, -p.0, cam.w - 0.01 - p.0),
+                    (q.1 - p.1, -p.1, cam.h - 0.01 - p.1),
+                ] {
+                    if d == 0.0 {
+                        if lo > 0.0 || hi < 0.0 {
+                            return false;
+                        }
+                        continue;
+                    }
+                    let (u, v) = (lo / d, hi / d);
+                    (t0, t1) = (t0.max(u.min(v)), t1.min(u.max(v)));
+                }
+                t0 <= t1
+            })
+        };
+        match lift {
+            None => bent(cam, place, a, b).any(|(p, q)| on(reach(cam, p, q, end))),
+            Some(g) => pieces(cam, place, g, a, b, &mut Vec::new())
+                .any(|(p, q)| on(split(cam, p, q, end).0.and_then(|(p, q)| clip(cam, p, q)))),
+        }
+    }
+
+    #[test]
+    fn a_segment_left_out_as_unseen_has_no_dot_on_screen() {
+        use super::super::terrain::Curve;
+        use super::super::tests::{Rng, somewhere};
+        use crate::map::terrain::grid::Grid;
+        let mut rng = Rng(23);
+        let (mut left_out, mut kept, mut past_alone) = (0, 0, 0);
+        for _ in 0..1500 {
+            let (cam, tiles) = somewhere(&mut rng);
+            let pivot = rng.within(-50.0, 2000.0);
+            let (base, amp, k) = (
+                rng.within(-100.0, 3000.0),
+                rng.within(0.0, 1500.0),
+                rng.within(1.0, 20.0),
+            );
+            let grid =
+                Grid::from_fn(|[u, v]| base + amp * (u * k).sin() * (v * k * 0.7 + 1.0).cos());
+            for place in tiles {
+                let ground = match rng.unit() {
+                    t if t < 0.3 => None,
+                    t if t < 0.4 => Some(None),
+                    _ => Some(Some(&grid)),
+                };
+                let lift = ground.map(|grid| TileGround {
+                    grid,
+                    pivot,
+                    curve: Some(Curve::new(&cam, place)),
+                    far: None,
+                });
+                for _ in 0..20 {
+                    let a = [rng.within(-0.05, 1.05), rng.within(-0.05, 1.05)];
+                    let (len, turn) = (rng.within(0.0, 0.4), rng.within(0.0, 6.3));
+                    let b = [a[0] + len * turn.cos(), a[1] + len * turn.sin()];
+                    let end = rng.within(0.1, 6.0);
+                    if !unseen(&cam, place, lift, a, b, end) {
+                        kept += 1;
+                        continue;
+                    }
+                    left_out += 1;
+                    past_alone += usize::from(!past(&cam, place, lift, a, b, end));
+                    assert!(
+                        !shows(&cam, place, lift, (a, b), end),
+                        "{a:?} {b:?} at {place:?}, end {end}"
+                    );
+                }
+            }
+        }
+        assert!(
+            left_out > kept / 10 && kept > left_out / 10 && past_alone > left_out / 4,
+            "{left_out} {kept} {past_alone}"
+        );
+    }
+
+    #[test]
+    fn a_segment_just_off_the_view_is_unseen_and_one_just_on_it_is_not() {
+        use super::super::terrain::Curve;
+        use super::super::tests::Rng;
+        use crate::map::terrain::grid::Grid;
+        let cam = camera(200, 120);
+        assert_eq!(cam.turn(1.0, 0.0), [1.0, 0.0], "east is right, north ahead");
+        // Tile units 2 km across, the pivot in its middle.
+        let place = Placement::square(-1000.0, 1000.0, 2000.0);
+        let at = |[x, y]: [f32; 2]| place.local(x, y);
+        let end = 6.0;
+        let flat = None;
+        // Slopes rising 300 m over the tile to the north and to the
+        // south, through the pivot's height.
+        let (north, south) = (
+            Grid::from_fn(|[_, v]| 300.0 * (0.5 - v)),
+            Grid::from_fn(|[_, v]| 300.0 * (v - 0.5)),
+        );
+        let slope = |grid| {
+            Some(TileGround {
+                grid: Some(grid),
+                pivot: 0.0,
+                curve: Some(Curve::new(&cam, place)),
+                far: None,
+            })
+        };
+        let hill = slope(&north);
+        let seg = |m: [f32; 2], along: [f32; 2], half: f32| {
+            let [ax, ay] = [m[0] - along[0] * half, m[1] - along[1] * half];
+            let [bx, by] = [m[0] + along[0] * half, m[1] + along[1] * half];
+            (at([ax, ay]), at([bx, by]))
+        };
+        // Where a short segment across `out`, the way off screen from the
+        // point ahead, stops showing.
+        let edge = |lift: Option<TileGround<'_>>, from: [f32; 2], out: [f32; 2]| {
+            let across = [-out[1], out[0]];
+            let shows_at = |t: f32| {
+                let m = [from[0] + out[0] * t, from[1] + out[1] * t];
+                shows(&cam, place, lift, seg(m, across, 1.0), end)
+            };
+            let (mut lo, mut hi) = (0.0, 20_000.0);
+            assert!(shows_at(lo) && !shows_at(hi));
+            for _ in 0..40 {
+                let t = (lo + hi) / 2.0;
+                if shows_at(t) { lo = t } else { hi = t }
+            }
+            (lo + hi) / 2.0
+        };
+        let ahead = [0.0, 300.0];
+        // Left, right, the bottom edge and, over the hill, the top.
+        let sides = [
+            (flat, ahead, [-1.0, 0.0]),
+            (flat, ahead, [1.0, 0.0]),
+            (flat, ahead, [0.0, -1.0]),
+            (hill, ahead, [0.0, 1.0]),
+        ];
+        for (lift, from, out) in sides {
+            let t = edge(lift, from, out);
+            let across = [-out[1], out[0]];
+            for (off, half) in [(-0.5, 1.0), (-0.5, 300.0), (3.0, 1.0)] {
+                let m = [from[0] + out[0] * (t + off), from[1] + out[1] * (t + off)];
+                let (a, b) = seg(m, across, half);
+                let on = shows(&cam, place, lift, (a, b), end);
+                assert_eq!(on, off < 0.0, "{out:?} {off} {half}");
+                assert!(
+                    !(on && unseen(&cam, place, lift, a, b, end)),
+                    "{out:?} {off} {half}"
+                );
+                // Over the hill the box stands as high as all of its grid.
+                if half == 1.0 && off > 0.0 && lift.is_none() {
+                    assert!(
+                        unseen(&cam, place, lift, a, b, end),
+                        "{out:?} off by {off} m"
+                    );
+                }
+            }
+        }
+        // Across the bottom left corner, its ends off either side.
+        let tl = edge(flat, ahead, [-1.0, 0.0]);
+        let tb = edge(flat, ahead, [0.0, -1.0]);
+        let corner = [-tl, ahead[1] - tb];
+        let inward = [tl.recip(), tb.recip()];
+        let n = hypot(inward[0], inward[1]);
+        let diag = [inward[0] / n, inward[1] / n];
+        let mut rng = Rng(5);
+        for _ in 0..200 {
+            let into = rng.within(-5.0, 40.0);
+            let m = [corner[0] + diag[0] * into, corner[1] + diag[1] * into];
+            let (a, b) = seg(m, [-diag[1], diag[0]], rng.within(1.0, 200.0));
+            if unseen(&cam, place, flat, a, b, end) {
+                assert!(!shows(&cam, place, flat, (a, b), end), "{into}");
+            }
+        }
+        // Straight under the camera, and a long one across the whole view.
+        let foot = [0.0, -cam.dist * cam.cos_p];
+        let (a, b) = seg(foot, [1.0, 0.0], 5.0);
+        assert!(!shows(&cam, place, flat, (a, b), end));
+        assert!(unseen(&cam, place, flat, a, b, end), "under the camera");
+        let (a, b) = seg(ahead, [1.0, 0.0], 3000.0);
+        assert!(shows(&cam, place, flat, (a, b), end));
+        assert!(!unseen(&cam, place, flat, a, b, end), "across the view");
+        // Off the bottom on flat ground, a slope lifts it into view.
+        let m = [ahead[0], ahead[1] - tb - 3.0];
+        let (a, b) = seg(m, [1.0, 0.0], 1.0);
+        assert!(!shows(&cam, place, flat, (a, b), end));
+        assert!(shows(&cam, place, slope(&south), (a, b), end));
+        assert!(
+            !unseen(&cam, place, slope(&south), a, b, end),
+            "on the slope"
         );
     }
 
