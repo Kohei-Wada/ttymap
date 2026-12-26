@@ -45,6 +45,9 @@ pub(super) const SHADES: usize = 8;
 const TREE_QUIET: (f32, f32, f32) = (0.15, 0.05, 0.25);
 /// How far a tree's dark side goes toward black.
 const TREE_DARK: f32 = 0.4;
+/// How far the quiet tree goes back toward the brighter green the trees
+/// first had, lit side and dark, so they show on a dark ground.
+const TREE_BACK: f32 = 0.5;
 /// How far the darkest and the lightest tree go toward black and white.
 const TREE_VARY: f32 = 0.16;
 
@@ -75,6 +78,12 @@ impl Colors {
         let full = Color::Rgb(p.landuse_wood.rgb().map(|c| c as u8));
         let (q, g, d) = TREE_QUIET;
         let tree = mix(mix(mix(full, bg, q), Indexed(243), g), Indexed(16), d);
+        let lit = mix(tree, mix(p.landuse_wood, Indexed(77), 0.35), TREE_BACK);
+        let dark = mix(
+            mix(tree, Indexed(16), TREE_DARK),
+            mix(p.landuse_wood, Indexed(22), 0.6),
+            TREE_BACK,
+        );
         let shades = |c: Color| -> [Color; SHADES] {
             std::array::from_fn(|k| {
                 let t = (2.0 * k as f32 / (SHADES - 1) as f32 - 1.0) * TREE_VARY;
@@ -87,7 +96,7 @@ impl Colors {
             })
         };
         Colors {
-            trees: [shades(tree), shades(mix(tree, Indexed(16), TREE_DARK))],
+            trees: [shades(lit), shades(dark)],
             marks: [fades(quiet(b, 0.3)), fades(b)],
             fascia: [fascia, fascia],
             // As much louder as the buildings stand out of the background,
@@ -258,6 +267,14 @@ mod tests {
     use super::super::camera::Bounds;
     use super::*;
     use crate::theme::{BRIGHT, DARK};
+
+    #[test]
+    fn a_tree_keeps_green_enough_to_show_on_the_dark_ground() {
+        let trees = Colors::new(&DARK.in_3d(true)).trees;
+        let green = |c: Color| c.rgb()[1];
+        let (lit, dark) = (trees[0][SHADES / 2], trees[1][SHADES / 2]);
+        assert!(green(lit) >= 135 && green(dark) >= 95, "{lit:?} {dark:?}");
+    }
 
     #[test]
     fn trees_stay_green_with_and_without_24_bit_colors() {
