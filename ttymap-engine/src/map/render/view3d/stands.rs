@@ -72,10 +72,20 @@ impl Stands {
             origin,
             bits: vec![0; (n as usize * n as usize).div_ceil(64)],
         };
+        let mut across: Vec<Vec<Edge>> = vec![Vec::new(); clear.water.len()];
         for j in 0..n {
+            // Only the edges across a row's height can count for its spots.
+            let (lo, hi) = (j as f32 / n as f32, (j + 1) as f32 / n as f32);
+            for (row, rings) in across.iter_mut().zip(&clear.water) {
+                row.clear();
+                row.extend(
+                    (rings.iter().flat_map(|ring| edges(ring)))
+                        .filter(|(q, r)| q[1].min(r[1]) <= hi && q[1].max(r[1]) >= lo),
+                );
+            }
             for i in 0..n {
                 let p = s.spot(i, j);
-                if wood(p) && !clear.water.iter().any(|rings| inside(rings, p)) {
+                if wood(p) && !across.iter().any(|row| inside(row, p)) {
                     s.set(i, j, true);
                 }
             }
@@ -194,22 +204,23 @@ fn off(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
 }
 
-/// Whether `p` lies inside `rings`, even-odd.
-fn inside(rings: &[Vec<[f32; 2]>], p: [f32; 2]) -> bool {
-    let mut odd = false;
-    for ring in rings {
-        let Some(&last) = ring.last() else { continue };
-        let mut q = last;
-        for &r in ring {
-            if (q[1] > p[1]) != (r[1] > p[1])
-                && p[0] < q[0] + (p[1] - q[1]) / (r[1] - q[1]) * (r[0] - q[0])
-            {
-                odd = !odd;
-            }
-            q = r;
-        }
-    }
-    odd
+type Edge = ([f32; 2], [f32; 2]);
+
+/// The edges of `ring`, each from the point before.
+fn edges(ring: &[[f32; 2]]) -> impl Iterator<Item = Edge> + '_ {
+    (ring.last().into_iter()).flat_map(move |&last| {
+        ring.iter()
+            .scan(last, |q, &r| Some((std::mem::replace(q, r), r)))
+    })
+}
+
+/// Whether `p` lies inside the shape of `edges`, even-odd.
+fn inside(edges: &[Edge], p: [f32; 2]) -> bool {
+    let crossed = edges.iter().filter(|(q, r)| {
+        (q[1] > p[1]) != (r[1] > p[1])
+            && p[0] < q[0] + (p[1] - q[1]) / (r[1] - q[1]) * (r[0] - q[0])
+    });
+    crossed.count() % 2 == 1
 }
 
 #[cfg(test)]
@@ -307,6 +318,28 @@ mod tests {
                 .all(|p| off(p, [0.2, 0.5]) > 10.0 && off(p, [0.8, 0.5]) > 10.0)
         );
         assert!(all.iter().any(|p| off(p, [0.5, 0.5]) < 5.0));
+    }
+
+    #[test]
+    fn trees_stay_out_of_lakes_but_on_their_islands() {
+        let square = |a: f32, b: f32, c: f32, d: f32| vec![[a, c], [b, c], [b, d], [a, d]];
+        let lake = vec![square(0.2, 0.8, 0.2, 0.8), square(0.4, 0.6, 0.4, 0.6)];
+        let pond = vec![square(0.7, 0.9, 0.1, 0.3)];
+        let clear = Clear {
+            lines: Vec::new(),
+            water: vec![&lake, &pond],
+        };
+        let all = trees(&Stands::of(&TileKey::new(14, 8538, 5594), |_| true, &clear));
+        let within = |p: &[f32; 2], a: f32, b: f32, c: f32, d: f32| {
+            (a..b).contains(&p[0]) && (c..d).contains(&p[1])
+        };
+        let island = |p: &[f32; 2]| within(p, 0.4, 0.6, 0.4, 0.6);
+        let wet = |p: &[f32; 2]| {
+            within(p, 0.2, 0.8, 0.2, 0.8) && !island(p) || within(p, 0.7, 0.9, 0.1, 0.3)
+        };
+        assert!(!all.iter().any(wet));
+        assert!(all.iter().filter(|p| island(p)).count() > 50 * 50);
+        assert!(all.len() > 256 * 256 / 2);
     }
 
     #[test]
