@@ -68,6 +68,23 @@ make install-system DESTDIR="$pkgdir" PREFIX=/usr
 
 That writes `$DESTDIR$PREFIX/bin/ttymap` and `$DESTDIR$PREFIX/share/ttymap/`; the package manager does the privileged part. `/usr/local/share/ttymap` and `/usr/share/ttymap` are the binary's lowest-priority runtime tiers, so a per-user `make install` always shadows a packaged copy. A reference `PKGBUILD` lives in [`packaging/`](https://github.com/Kohei-Wada/ttymap/tree/main/packaging).
 
+## The engine on another machine
+
+Drawing the map takes most of ttymap's CPU. A laptop can leave that to a
+stronger machine it reaches by ssh, while the map, the keys and the
+plugins stay on the laptop. Install the same version of ttymap there, then
+add to `~/.config/ttymap/init.lua`:
+
+```lua
+ttymap.opt.runtime.engine_command = { "ssh", "-T", "myserver", "ttymap", "engine-worker" }
+```
+
+- The words run as they are, with no shell. ssh must log in without asking, with a key or an agent: ttymap gives it no terminal to ask on.
+- Both ends need the same version. Otherwise the engine refuses to start, and the error says which version each side has.
+- The far machine keeps tiles in its own cache. Areas you save stay on this machine, and a far engine does not see them.
+- The map shows each view a round trip late, still at up to 60 frames a second.
+- When the line drops, ttymap says the engine died, and *Restart engine* in the palette starts it again.
+
 ## Platform support
 
 CI runs on Linux, macOS, and Windows for every push to `main` and every pull request (see [`.github/workflows/ci.yml`](https://github.com/Kohei-Wada/ttymap/blob/main/.github/workflows/ci.yml)). Linux is the primary daily-driver target; macOS and Windows are smoke-tested but get less interactive testing.
