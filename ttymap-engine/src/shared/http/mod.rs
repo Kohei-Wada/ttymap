@@ -3,7 +3,7 @@
 //! All outbound HTTP in the crate goes through [`HttpClient`] so the
 //! user-agent, timeout, and error-logging shape stay uniform. Each
 //! domain (nominatim, wiki, tile, …) constructs its own instance with
-//! a `tag` used as the log prefix, then calls `get_json` / `get_bytes`.
+//! a `tag` used as the log prefix, then calls `get_bytes` / `request_bytes`.
 
 mod proxy;
 pub mod url;
@@ -12,7 +12,6 @@ use std::fmt;
 use std::time::Duration;
 
 use log::debug;
-use serde::de::DeserializeOwned;
 use ureq::http::Response;
 use ureq::http::header::LOCATION;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -37,9 +36,6 @@ pub enum FetchError {
     Network(String),
     /// Non-2xx HTTP status. May be permanent (404) or transient (503).
     Http(u16),
-    /// Deserialisation failure (JSON / UTF-8). Usually indicates an
-    /// upstream schema change — retry will not help.
-    Parse(String),
 }
 
 impl fmt::Display for FetchError {
@@ -47,7 +43,6 @@ impl fmt::Display for FetchError {
         match self {
             Self::Network(msg) => write!(f, "network: {msg}"),
             Self::Http(code) => write!(f, "http {code}"),
-            Self::Parse(msg) => write!(f, "parse: {msg}"),
         }
     }
 }
@@ -99,22 +94,6 @@ impl HttpClient {
             proxies: Proxies::from_env(),
             tag,
         }
-    }
-
-    /// GET + deserialize as JSON. Low-level `debug!` is emitted per
-    /// failure so offline debugging has URL + tag context; callers
-    /// get a classified [`FetchError`] for policy decisions.
-    pub fn get_json<T: DeserializeOwned>(&self, url: &str) -> Result<T, FetchError> {
-        let response = self.fetch(false, url, &[], &[])?;
-        // A broken body is `Parse` here, as it was with reqwest's `json()`.
-        let body = read_body(response).map_err(|e| {
-            debug!("{}: {}: parse error: {}", self.tag, url, e);
-            FetchError::Parse(e.to_string())
-        })?;
-        serde_json::from_slice(&body).map_err(|e| {
-            debug!("{}: {}: parse error: {}", self.tag, url, e);
-            FetchError::Parse(e.to_string())
-        })
     }
 
     /// GET + raw bytes. Body-streaming failures are reported as
@@ -319,13 +298,5 @@ mod tests {
     #[test]
     fn fetch_error_display_http() {
         assert_eq!(FetchError::Http(404).to_string(), "http 404");
-    }
-
-    #[test]
-    fn fetch_error_display_parse() {
-        assert_eq!(
-            FetchError::Parse("missing field".into()).to_string(),
-            "parse: missing field"
-        );
     }
 }

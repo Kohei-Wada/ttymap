@@ -61,6 +61,7 @@
           packages = with pkgs; [
             clippy
             rustfmt
+            cargo-machete
             typos
             rumdl
             vale

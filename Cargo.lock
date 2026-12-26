@@ -2740,7 +2740,6 @@ dependencies = [
  "cargo-husky",
  "clap",
  "compact_str",
- "crossbeam-channel",
  "crossterm",
  "jiff",
  "libc",
@@ -2771,7 +2770,6 @@ dependencies = [
  "ttymap-config",
  "ttymap-engine",
  "ttymap-lua",
- "ttymap-shared",
 ]
 
 [[package]]
@@ -2814,7 +2812,6 @@ dependencies = [
  "log",
  "mlua",
  "ratatui",
- "serde",
  "serde_json",
  "sgp4",
  "ttymap-config",
@@ -2828,7 +2825,6 @@ dependencies = [
 name = "ttymap-shared"
 version = "0.17.0"
 dependencies = [
- "log",
  "serde",
  "ttymap-engine",
 ]
