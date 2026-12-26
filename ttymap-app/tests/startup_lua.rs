@@ -5,7 +5,7 @@ mod common;
 use std::process::Output;
 
 fn ttymap(test: &str, args: &[&str]) -> Output {
-    common::ttymap(&common::home(test))
+    common::ttymap(common::home(test).path())
         .args(args)
         .output()
         .expect("run ttymap")

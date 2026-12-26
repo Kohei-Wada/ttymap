@@ -125,13 +125,14 @@ fn frames(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn a_recording_replays_into_a_frame_for_each_step_of_its_time() {
-    let home = home("frames");
-    put_tile(&home);
+    let tmp = home("frames");
+    let home = tmp.path();
+    put_tile(home);
     let rec = home.join("rec.jsonl");
     record(&rec);
     let out_dir = home.join("frames");
     let out = replay(
-        &home,
+        home,
         &[
             rec.to_str().unwrap(),
             "-o",
@@ -162,11 +163,12 @@ fn a_recording_replays_into_a_frame_for_each_step_of_its_time() {
 
 #[test]
 fn a_replay_without_its_tiles_fails() {
-    let home = home("missing");
+    let tmp = home("missing");
+    let home = tmp.path();
     let rec = home.join("rec.jsonl");
     record(&rec);
     let out = replay(
-        &home,
+        home,
         &[
             rec.to_str().unwrap(),
             "-o",
@@ -185,7 +187,8 @@ fn a_replay_without_its_tiles_fails() {
 
 #[test]
 fn a_recording_of_another_protocol_version_is_refused() {
-    let home = home("version");
+    let tmp = home("version");
+    let home = tmp.path();
     let rec = home.join("old.jsonl");
     fs::write(
         &rec,
@@ -193,7 +196,7 @@ fn a_recording_of_another_protocol_version_is_refused() {
     )
     .unwrap();
     let out = replay(
-        &home,
+        home,
         &[
             rec.to_str().unwrap(),
             "-o",
@@ -216,8 +219,9 @@ fn a_recording_of_another_protocol_version_is_refused() {
 /// recording made before they were recorded replays the map alone.
 #[test]
 fn the_cells_drawn_over_the_map_are_laid_over_the_replayed_map() {
-    let home = home("over");
-    put_tile(&home);
+    let tmp = home("over");
+    let home = tmp.path();
+    put_tile(home);
     let rec = home.join("rec.jsonl");
     record_with(&rec, |recorder, n| {
         let mut grid = Grid::new(Rect::new(0, 0, COLS, ROWS));
@@ -248,7 +252,7 @@ fn the_cells_drawn_over_the_map_are_laid_over_the_replayed_map() {
     let run = |file: &Path, dir: &str| {
         let out_dir = home.join(dir);
         let out = replay(
-            &home,
+            home,
             &[
                 file.to_str().unwrap(),
                 "-o",

@@ -340,9 +340,10 @@ fn engine_worker_sends_a_3d_frames_relief() {
     if common::rerun_offline("engine_worker_sends_a_3d_frames_relief") {
         return;
     }
-    let home = common::home("relief");
-    common::put_tile(&home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
-    let cache = common::cache(&home);
+    let tmp = common::home("relief");
+    let home = tmp.path();
+    common::put_tile(home, "http://127.0.0.1:1/b1/{z}/{x}/{y}.pbf");
+    let cache = common::cache(home);
     let mut config = Config::default();
     config.render.terrain = false;
     let (width, height) = (200, 120);
@@ -387,7 +388,7 @@ fn engine_worker_sends_a_3d_frames_relief() {
     assert!(want.0.is_some(), "the middle cell sees the ground");
     assert!(want.2.flatten().is_some(), "the tower has a roof");
 
-    let mut child = common::ttymap(&home)
+    let mut child = common::ttymap(home)
         .arg("engine-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

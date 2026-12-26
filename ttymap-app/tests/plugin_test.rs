@@ -20,7 +20,7 @@ fn test(home: &Path, args: &[&str]) -> Output {
 #[test]
 fn the_bundled_plugins_pass_their_tests() {
     let out = test(
-        &common::home("bundled"),
+        common::home("bundled").path(),
         &["plugins", "--main", "satellite"],
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -30,7 +30,8 @@ fn the_bundled_plugins_pass_their_tests() {
 
 #[test]
 fn each_test_passes_or_says_why_it_failed() {
-    let home = common::home("pin");
+    let tmp = common::home("pin");
+    let home = tmp.path();
     let config = home.join("CONFIG/ttymap");
     std::fs::create_dir_all(&config).unwrap();
     let ran = home.join("user-init-ran");
@@ -40,7 +41,7 @@ fn each_test_passes_or_says_why_it_failed() {
     )
     .unwrap();
 
-    let out = test(&home, &["ttymap-app/tests/fixtures/ttymap-pin"]);
+    let out = test(home, &["ttymap-app/tests/fixtures/ttymap-pin"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     assert_eq!(
@@ -67,7 +68,8 @@ ok   test/pin_spec.lua: pin starts the world's clock at noon UTC on 2026-01-01 a
 
 #[test]
 fn the_plugin_loads_its_own_modules_first() {
-    let home = common::home("own");
+    let tmp = common::home("own");
+    let home = tmp.path();
     let write = |file: &str, text: &str| {
         let file = home.join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -84,9 +86,9 @@ fn the_plugin_loads_its_own_modules_first() {
         write(&format!("{decoy}/own/util.lua"), "return 'not its own'");
     }
 
-    let out = common::ttymap(&home)
+    let out = common::ttymap(home)
         .args(["test", "ttymap-own"])
-        .current_dir(&home)
+        .current_dir(home)
         .output()
         .expect("run ttymap");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -116,7 +118,7 @@ fn own(home: &Path, files: &[(&str, &str)]) -> Output {
 #[test]
 fn specs_share_what_test_holds_and_run_in_the_repository() {
     let out = own(
-        &common::home("shared"),
+        common::home("shared").path(),
         &[
             (
                 "test/helper.lua",
@@ -167,7 +169,10 @@ it("lets go of a key once releases come", function()
     assert(table.concat(log, " ") == "down down down up", table.concat(log, " "))
 end)
 "#;
-    let out = own(&common::home("release"), &[("test/own_spec.lua", spec)]);
+    let out = own(
+        common::home("release").path(),
+        &[("test/own_spec.lua", spec)],
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert_eq!(
@@ -192,7 +197,10 @@ it("stands on the ground it sets", function()
     assert(seen == 120, tostring(seen))
 end)
 "#;
-    let out = own(&common::home("ground"), &[("test/own_spec.lua", spec)]);
+    let out = own(
+        common::home("ground").path(),
+        &[("test/own_spec.lua", spec)],
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert_eq!(
@@ -203,7 +211,7 @@ end)
 
 #[test]
 fn a_plugin_it_cannot_find_is_an_error() {
-    let out = test(&common::home("none"), &["plugins"]);
+    let out = test(common::home("none").path(), &["plugins"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("set main"), "{stderr}");

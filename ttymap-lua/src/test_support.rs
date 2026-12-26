@@ -158,13 +158,12 @@ pub(crate) fn app_dirs(root: &Path) -> AppDirs {
     }
 }
 
-/// An empty directory under the system's temp dir; `unique` keeps
-/// parallel tests apart.
-pub(crate) fn temp_dir(unique: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ttymap-lua-test-{unique}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("mkdir temp dir");
-    dir
+/// An empty directory under the system's temp dir, removed on drop.
+pub(crate) fn temp_dir(unique: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("ttymap-lua-test-{unique}-"))
+        .tempdir()
+        .expect("mkdir temp dir")
 }
 
 /// The `lua/` of the plugins that are fetched rather than shipped.

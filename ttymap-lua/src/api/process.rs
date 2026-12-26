@@ -311,7 +311,6 @@ pub(super) fn kill(child: &mut Child) {
 mod tests {
     use super::*;
     use mlua::{Lua, Table};
-    use std::path::PathBuf;
     use std::time::Instant;
 
     fn new_lua() -> Lua {
@@ -344,12 +343,8 @@ mod tests {
         lua
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("ttymap-process-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        dir
+    fn temp_dir(name: &str) -> tempfile::TempDir {
+        crate::test_support::temp_dir(&format!("process-{name}"))
     }
 
     /// Long enough that only a broken job misses it, even on a loaded machine.
@@ -433,7 +428,9 @@ mod tests {
     fn cwd_is_used() {
         let dir = temp_dir("cwd");
         let lua = new_lua();
-        lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
+        lua.globals()
+            .set("dir", dir.path().to_str().unwrap())
+            .unwrap();
         // GIT_* removed: a pre-commit hook sets them, and init would hit this repo.
         let r = run_ok(
             &lua,
@@ -442,7 +439,7 @@ mod tests {
             } }"#,
         );
         assert_eq!(code(&r), Some(0));
-        assert!(dir.join(".git").is_dir());
+        assert!(dir.path().join(".git").is_dir());
     }
 
     #[test]
@@ -512,15 +509,17 @@ mod tests {
 
     /// Start `script` under `sh` with `$1` a temp dir, wait for its `ready` file, cancel.
     #[cfg(unix)]
-    fn cancel_when_ready(name: &str, script: &str, term_grace: Duration) -> PathBuf {
+    fn cancel_when_ready(name: &str, script: &str, term_grace: Duration) -> tempfile::TempDir {
         let dir = temp_dir(name);
         let lua = new_lua_with_grace(term_grace);
-        lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
+        lua.globals()
+            .set("dir", dir.path().to_str().unwrap())
+            .unwrap();
         lua.globals().set("script", script).unwrap();
         lua.load(r#"job = process.spawn({ "sh", "-c", script, "sh", dir })"#)
             .exec()
             .unwrap();
-        let ready = dir.join("ready");
+        let ready = dir.path().join("ready");
         assert!(wait_until(|| ready.exists()));
         lua.load("job:cancel()").exec().unwrap();
         dir
@@ -537,7 +536,7 @@ mod tests {
                while :; do sleep 0.05; done"#,
             PATIENCE,
         );
-        let cleaned = dir.join("cleaned");
+        let cleaned = dir.path().join("cleaned");
         assert!(wait_until(|| cleaned.exists()));
     }
 
@@ -551,7 +550,7 @@ mod tests {
     #[test]
     fn cancel_does_not_wait_for_the_child() {
         let dir = cancel_when_ready("no-wait", STUBBORN, PATIENCE);
-        let pid = read_pid(&dir.join("ready"));
+        let pid = read_pid(&dir.path().join("ready"));
         // SAFETY: the job does not kill or reap the child within PATIENCE.
         let alive = unsafe { libc::kill(pid, 0) } == 0;
         unsafe { libc::kill(pid, libc::SIGKILL) };
@@ -562,7 +561,7 @@ mod tests {
     #[test]
     fn cancel_kills_a_stubborn_child() {
         let dir = cancel_when_ready("stubborn", STUBBORN, TERM_GRACE);
-        let pid = read_pid(&dir.join("ready"));
+        let pid = read_pid(&dir.path().join("ready"));
         // SAFETY: signal 0 only checks; the job reaps the child once it kills it.
         let gone = wait_until(|| unsafe { libc::kill(pid, 0) } == -1);
         assert!(gone, "the child is still running");
@@ -583,14 +582,16 @@ mod tests {
     fn child_is_cut_off_from_the_terminal() {
         let dir = temp_dir("session");
         let lua = new_lua();
-        lua.globals().set("dir", dir.to_str().unwrap()).unwrap();
+        lua.globals()
+            .set("dir", dir.path().to_str().unwrap())
+            .unwrap();
         lua.load(
             r#"job = process.spawn({ "sh", "-c",
                 'echo $$ > "$1/tmp"; mv "$1/tmp" "$1/pid"; sleep 5', "sh", dir })"#,
         )
         .exec()
         .unwrap();
-        let file = dir.join("pid");
+        let file = dir.path().join("pid");
         assert!(wait_until(|| file.exists()));
         let pid = read_pid(&file);
         // SAFETY: getsid only reads.

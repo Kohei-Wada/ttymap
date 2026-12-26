@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mlua::{FromLuaMulti, Lua};
@@ -75,32 +76,36 @@ const HARNESS: &str = r#"
 struct PackVm {
     lua: Lua,
     root: PathBuf,
+    dir: Rc<tempfile::TempDir>,
 }
 
 impl PackVm {
     fn new(test_name: &str) -> Self {
         // Short: a checkout nests this path in itself, and Windows stops at 260.
-        let root = std::env::temp_dir().join(format!("tp-{}-{test_name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        for dir in ["config", "data"] {
-            std::fs::create_dir_all(root.join(dir)).expect("temp root");
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("tp-{test_name}-"))
+            .tempdir()
+            .expect("temp root");
+        for sub in ["config", "data"] {
+            std::fs::create_dir_all(dir.path().join(sub)).expect("temp root");
         }
-        Self::open(root)
+        Self::open(Rc::new(dir))
     }
 
     /// A VM on the same directories: the next start of ttymap.
     fn restart(&self) -> Self {
-        Self::open(self.root.clone())
+        Self::open(self.dir.clone())
     }
 
-    fn open(root: PathBuf) -> Self {
+    fn open(dir: Rc<tempfile::TempDir>) -> Self {
+        let root = dir.path().to_path_buf();
         let dirs = crate::test_support::app_dirs(&root);
         let lua = crate::test_support::Vm::with_dirs(Some(&dirs)).lua;
         lua.globals()
             .set("test_config_dir", path_str(&dirs.config))
             .unwrap();
         lua.load(HARNESS).exec().expect("harness");
-        Self { lua, root }
+        Self { lua, root, dir }
     }
 
     fn eval<R: FromLuaMulti>(&self, source: &str) -> R {

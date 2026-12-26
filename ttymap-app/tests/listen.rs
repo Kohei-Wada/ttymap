@@ -32,8 +32,9 @@ fn fake_server(path: &Path, result: &'static str) {
 
 #[test]
 fn a_socket_that_cannot_be_bound_fails_the_start() {
-    let home = home("bind");
-    let out = ttymap(&home)
+    let tmp = home("bind");
+    let home = tmp.path();
+    let out = ttymap(home)
         .args(["--listen", "/nonexistent/ttymap.sock"])
         .output()
         .unwrap();
@@ -43,14 +44,15 @@ fn a_socket_that_cannot_be_bound_fails_the_start() {
 
 #[test]
 fn ttymap_listen_names_the_socket_but_does_not_turn_listening_on() {
-    let home = home("env");
-    let plain = ttymap(&home)
+    let tmp = home("env");
+    let home = tmp.path();
+    let plain = ttymap(home)
         .env("TTYMAP_LISTEN", "/nonexistent/ttymap.sock")
         .output()
         .unwrap();
     assert!(!stderr(&plain).contains("--listen"), "{}", stderr(&plain));
 
-    let listen = ttymap(&home)
+    let listen = ttymap(home)
         .env("TTYMAP_LISTEN", "/nonexistent/ttymap.sock")
         .arg("--listen")
         .output()
@@ -64,11 +66,12 @@ fn ttymap_listen_names_the_socket_but_does_not_turn_listening_on() {
 
 #[test]
 fn ctl_refuses_a_timeout_that_is_not_a_positive_number() {
-    let home = home("timeout");
+    let tmp = home("timeout");
+    let home = tmp.path();
     let socket = home.join("t.sock");
     fake_server(&socket, "{}");
     for timeout in ["-1", "nan", "0"] {
-        let out = ttymap(&home)
+        let out = ttymap(home)
             .arg("ctl")
             .arg("--socket")
             .arg(&socket)
@@ -83,10 +86,11 @@ fn ctl_refuses_a_timeout_that_is_not_a_positive_number() {
 
 #[test]
 fn ctl_stops_quietly_when_its_reader_goes_away() {
-    let home = home("pipe");
+    let tmp = home("pipe");
+    let home = tmp.path();
     let socket = home.join("t.sock");
     fake_server(&socket, r#"{"zoom":3}"#);
-    let mut child = ttymap(&home)
+    let mut child = ttymap(home)
         .arg("ctl")
         .arg("--socket")
         .arg(&socket)

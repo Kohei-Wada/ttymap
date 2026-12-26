@@ -31,6 +31,7 @@ protox = "0.9"
 
 [dev-dependencies]
 criterion = "0.5"
+tempfile = "3"
 
 [[bench]]
 name = "decode_tile"
