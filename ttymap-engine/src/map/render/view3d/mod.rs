@@ -924,6 +924,7 @@ impl View3dRenderer {
             })
         };
         let sextants = self.sky.blocks;
+        let laid = ground.models(objects.models());
         let models = |l: &mut Layers| {
             l.sextants = sextants;
             if bores.is_some() && !inside {
@@ -936,11 +937,7 @@ impl View3dRenderer {
                 }
             }
             l.bore = Bore::No;
-            for faces in [true, false] {
-                for model in objects.models() {
-                    ground.model(model, l, faces);
-                }
-            }
+            laid.fill(l);
         };
         let lines = |l: &mut Layers| {
             // From outside, a bore shows only through its mouths.

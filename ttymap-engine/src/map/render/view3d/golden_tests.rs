@@ -472,6 +472,44 @@ fn a_frame_drawn_on_more_threads_is_the_same() {
 }
 
 #[test]
+fn a_model_and_its_shadow_are_laid_out_once_a_frame_on_any_threads() {
+    let mut objects = models();
+    let shadowed = objects.models().map(|m| Model {
+        shadow: true,
+        ..m.clone()
+    });
+    let ops: Vec<_> = shadowed
+        .enumerate()
+        .map(|(id, m)| ObjectOp::Put {
+            id: id as u32,
+            object: Object::Model(m),
+        })
+        .collect();
+    objects.apply(ops);
+    for threads in [1, 2, 4, 16] {
+        let mut r = View3dRenderer::with_threads(threads);
+        for m in objects.models() {
+            super::marks::tests::times_laid(m);
+        }
+        // The second frame is the same map, repainted from what the strips kept.
+        for _ in 0..2 {
+            Shot {
+                objects: &objects,
+                ..Shot::default()
+            }
+            .take_by(&mut r);
+        }
+        for m in objects.models() {
+            assert_eq!(
+                super::marks::tests::times_laid(m),
+                (2, 2),
+                "faces and lines laid out in two frames, {threads} threads"
+            );
+        }
+    }
+}
+
+#[test]
 fn no_label_is_placed_on_or_beside_a_model() {
     let objects = models();
     let draw = |objects: &Objects| {
