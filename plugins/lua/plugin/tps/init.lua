@@ -164,7 +164,7 @@ local function shape_for(frame, s, eye_m)
 end
 
 local function place(s, frame, p)
-    if s.cockpit then
+    if s.cockpit or s.camera.inside then
         if s.model then
             s.model:remove()
             s.model = nil
@@ -243,11 +243,12 @@ local function tick(frame, dt)
     s.clock = s.clock + dt
     camera.look(s.camera, s.clock, dt, look_back)
     local p = a.pose(s.craft)
+    local view = camera.chase(s.camera, s.kind, s.craft, s.cockpit, s.chase, frame, p, dt)
     place(s, frame, p)
-    s.follower:set(camera.chase(s.camera, s.kind, s.craft, s.cockpit, s.chase, frame, p, dt))
+    s.follower:set(view)
     s.flight = report(s, p, dt)
     -- No flame without the aircraft it comes from.
-    if config.afterburner and a.exhaust and not s.cockpit then
+    if config.afterburner and a.exhaust and not s.cockpit and not s.camera.inside then
         flame.step(s.flame, a.exhaust, p, s.flight.speed, dt)
     else
         flame.clear(s.flame)

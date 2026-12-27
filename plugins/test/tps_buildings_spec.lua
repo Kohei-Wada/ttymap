@@ -1,6 +1,51 @@
 -- The flight (plugins/lua/plugin/tps): buildings, against the stand-ins of tps_stub.
 local stub = require "tps_stub"
 
+-- The airliner, or aircraft `id` with `change`, standing still 500 m over
+-- the ground, heading north.
+local function parked(id, change)
+    stub.prelude()
+    stub.plugin()
+    tps.setup({})
+    stub.drone()
+    stub.tower()
+    local a = require("plugin.tps.aircraft." .. (id or "airliner"))
+    for k, v in pairs(change or {}) do
+        a[k] = v
+    end
+    local pose = { lon = cam.lon, lat = cam.lat, alt = 1500, heading = 0, pitch = 0, roll = 0 }
+    a.step = function() end
+    a.pose = function() return pose end
+    choose(a.name)
+    tick()
+    return pose
+end
+
+-- Metres ahead, right and up of `p` the chase camera stands.
+local function from_pose(p)
+    local north, east = offset(last_follow, p.lon, p.lat)
+    return north, east, last_follow.alt - p.alt
+end
+
+-- A tower `north`, `east` m from `p`, as `tower` makes it.
+local function tower_at(p, north, east, r, top)
+    local lon, lat = cam.lon, cam.lat
+    cam.lon, cam.lat = p.lon, p.lat
+    tower(north, east, r, top)
+    cam.lon, cam.lat = lon, lat
+end
+
+local function no_wall()
+    view.wall = function() return false end
+    view.roof = function() return false end
+end
+
+-- Whether the camera stands in the box round the airliner's drawing.
+local function in_airliner(p)
+    local y, x, z = from_pose(p)
+    return y > -20.5 and y < 19 and math.abs(x) < 17 and z > -0.6 and z < 11.5
+end
+
 describe("buildings", function()
     it("a plane passing beside a tower flies on as it was", function()
         stub.prelude()
@@ -351,5 +396,105 @@ describe("buildings", function()
         near(model.lat, free.lat, 1e-9)
         near(model.alt, free.alt, 1e-6)
         near(model.heading, free.heading, 1e-6)
+    end)
+
+    it("a wall close behind takes the chase camera to the cockpit, the aircraft not drawn, and back", function()
+        local p = parked()
+        near(distance(), 120, 1)
+        tower_at(p, -22, 0, 20, 5000)
+        ticks(30)
+        assert(model.removed, "no airliner drawn from its cockpit")
+        local ahead, right, up = from_pose(p)
+        near(ahead, 19, 1e-6)
+        near(right, 0, 1e-6)
+        near(up, 2, 1e-6)
+        no_wall()
+        ticks(100)
+        near(distance(), 120, 1)
+        assert(not model.removed, "drawn again")
+    end)
+
+    it("the chase camera never stands in the aircraft while it comes in and goes out", function()
+        local p = parked()
+        for round = 1, 3 do
+            tower_at(p, -22 - round, 0, 20, 5000)
+            for _ = 1, 30 do
+                tick(1 / 30)
+                assert(model.removed or not in_airliner(p), "inside, coming in")
+            end
+            no_wall()
+            for _ = 1, 60 do
+                tick(1 / 30)
+                assert(model.removed or not in_airliner(p), "inside, going out")
+            end
+        end
+    end)
+
+    it("room behind hovering about the aircraft's length does not flicker the cockpit", function()
+        local p = parked()
+        local switches, was = 0, false
+        for i = 1, 600 do
+            tower_at(p, -20 - 26.2 - math.sin(i / 10), 0, 20, 5000)
+            tick(1 / 30)
+            local now = model.removed or false
+            if now ~= was then switches = switches + 1 end
+            was = now
+        end
+        assert(switches <= 1, "switched " .. switches .. " times")
+    end)
+
+    it("in the cockpit by a wall the look keys and the camera steps still work", function()
+        local p = parked()
+        tower_at(p, -22, 0, 20, 5000)
+        ticks(30)
+        assert(model.removed)
+        local pitch = cam.pitch
+        press(">")
+        press("(")
+        ticks(10)
+        near(cam.heading, 5, 1e-3)
+        near(cam.pitch, pitch + 5, 1e-3)
+        assert(model.removed, "still in the cockpit")
+        press("z")
+        press("z")
+        ticks(10)
+        assert(not model.removed and distance() == 50, distance())
+        press("a")
+        press("a")
+        ticks(10)
+        assert(model.removed, "back in the cockpit")
+        no_wall()
+        ticks(100)
+        near(distance(), 120, 1)
+        press("<")
+        ticks(10)
+        near((cam.heading + 180) % 360 - 180, -5, 1e-3)
+    end)
+
+    it("how far the aircraft reaches is its own, toward where the camera stands", function()
+        local p = parked()
+        -- Room for the camera 19 m out: past the wing, short of the tail.
+        tower_at(p, -20 - 22.35, 0, 20, 5000)
+        ticks(30)
+        assert(model.removed, "the tail reaches past 19 m behind")
+        no_wall()
+        ticks(100)
+        follow_opts.on_mouse({ turn = 90, tilt = 0 })
+        tower_at(p, 0, -20 - 22.35, 20, 5000)
+        ticks(30)
+        assert(not model.removed, "the wing does not reach 19 m to the side")
+        local _, right = from_pose(p)
+        assert(-right > 17 and -right < 22, "out past the wing tip, short of the tail: " .. right)
+    end)
+
+    it("an aircraft with its eye at its origin looks from there by a wall", function()
+        local p = parked("fighter", { eye = { 0, 0 } })
+        tower_at(p, -22, 0, 20, 5000)
+        ticks(30)
+        assert(model.removed)
+        local ahead, right, up = from_pose(p)
+        near(ahead, 0, 1e-6)
+        near(right, 0, 1e-6)
+        near(up, 0, 1e-6)
     end)
 end)
