@@ -65,10 +65,10 @@ How each one handles, its speeds and its camera steps:
   roof from above and stops it from below and at its side; under a
   high one it flies through. Where the buildings are not loaded yet,
   it flies through.
-- Looking up or down turns the chase camera round the plane at its
-  distance, the plane three quarters down the view; near the ground it
-  swings up and stays 2 m over the ground or roofs. The view tilts only
-  as far as keeps all of a close plane in it.
+- Looking up or down turns the chase camera round the plane, the plane
+  three quarters down the view; it stays 2 m over the ground or roofs.
+  The view tilts only as far as keeps a close plane whole. A wall
+  pushing it into the plane sends it to the cockpit.
 - The cockpit is the pilot's eye: the look keys and the nose turn it,
   up past level too. It does not roll with the plane. Its line 15°
   down sits three quarters down the view; as it looks down for the

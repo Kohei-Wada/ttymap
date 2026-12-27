@@ -29,6 +29,9 @@ local LOOK_UP, EYE_CLEAR, ROW = 5, 2, 0.75
 -- the aircraft and to stand back again once it is passed, and the least
 -- share of its distance it keeps.
 local PULL_IN, PULL_OUT, MIN_PULL = 0.25, 0.5, 0.1
+-- Nearer than the aircraft's body reaches, the camera looks from its eye,
+-- and comes back out only past OUT times that, so it does not flicker.
+local OUT = 1.5
 local function clamp_tilt(t) return math.max(LOOK_DOWN - 80, math.min(LOOK_DOWN + LOOK_UP, t)) end
 -- High up the camera looks down at least DIP_MARGIN past the horizon's
 -- dip, so the earth stays in view, up to FAR_DOWN, where far out the
@@ -153,6 +156,25 @@ local function stand(at, heading, back, alt)
     return floor, ceiling
 end
 
+-- Metres the body of `e` at pose `p` reaches from its origin toward a
+-- camera standing back along `heading` and `down` degrees over it.
+local function reach(e, p, heading, down)
+    local sr, cr = math.sin(math.rad(p.roll)), math.cos(math.rad(p.roll))
+    local sp, cp = math.sin(math.rad(p.pitch)), math.cos(math.rad(p.pitch))
+    local d = math.rad(heading - p.heading)
+    local sd, cd = math.sin(d), math.cos(d)
+    local back, up = math.cos(math.rad(down)), math.sin(math.rad(down))
+    local most = 0
+    for _, c in ipairs(e.corners) do
+        local x = c[1] * cr + c[3] * sr
+        local z = -c[1] * sr + c[3] * cr
+        local y = c[2] * cp - z * sp
+        z = c[2] * sp + z * cp
+        most = math.max(most, -(x * sd + y * cd) * back + z * up)
+    end
+    return most
+end
+
 -- What the camera turns round, at what distance, from which heading,
 -- how many degrees down at it it wants to look, and how far down the
 -- view it puts it. In the cockpit it
@@ -235,6 +257,11 @@ function M.chase(c, e, craft, cockpit, rung, frame, p, dt)
         local tau = c.pull and pull < c.pull and PULL_IN or PULL_OUT
         c.pull = c.pull and c.pull + (1 - math.exp(-math.min(dt, 0.2) / tau)) * (pull - c.pull) or pull
         dist = dist * c.pull
+    end
+    c.inside = not cockpit and dist < reach(e, p, heading, down) * (c.inside and OUT or 1)
+    if c.inside then
+        cockpit = true
+        at, dist, heading, down, row = aim(c, e, craft, true, rung, p, dt)
     end
     local back, rise = dist * math.cos(math.rad(down)), dist * math.sin(math.rad(down))
     -- No higher over what the aircraft is on than its own eye needs.
