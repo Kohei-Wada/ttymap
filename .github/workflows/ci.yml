@@ -61,6 +61,12 @@ jobs:
       - name: Test
         run: cargo nextest run --workspace --all-targets
 
+      # As a packager's `cargo test` runs them: a ttymap a test starts
+      # must not find the terminal and wait for keys.
+      - name: App tests under a terminal
+        if: matrix.os == 'ubuntu-latest'
+        run: timeout 300 script -qec "cargo nextest run -p ttymap-app --tests" /dev/null < <(sleep 600)
+
       # deny.toml cannot forbid a feature, so it does not see ratatui's
       # `crossterm` feature turned back on in ttymap-lua or ttymap-tui.
       - name: No crossterm in ttymap-lua and ttymap-tui

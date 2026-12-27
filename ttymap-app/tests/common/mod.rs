@@ -22,8 +22,9 @@ pub fn home(test: &str) -> tempfile::TempDir {
         .unwrap()
 }
 
-/// `ttymap` with its XDG directories under `home` and every proxy
-/// [`offline`], so no request reaches the network.
+/// `ttymap` with its XDG directories under `home`, every proxy
+/// [`offline`], and no controlling terminal, so no request reaches the
+/// network and an app that starts cannot draw or wait for keys.
 pub fn ttymap(home: &Path) -> Command {
     let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../runtime");
     let mut command = Command::new(env!("CARGO_BIN_EXE_ttymap"));
@@ -35,7 +36,25 @@ pub fn ttymap(home: &Path) -> Command {
         .env("HOME", home)
         .env("TTYMAP_RUNTIME", runtime)
         .stdin(Stdio::null());
+    without_terminal(&mut command);
     command
+}
+
+/// Start `command` in a session of its own, so it cannot open `/dev/tty`.
+fn without_terminal(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: `setsid` is async-signal-safe and touches no memory.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = command;
 }
 
 /// `command` with every proxy a port that closes each connection at once.
