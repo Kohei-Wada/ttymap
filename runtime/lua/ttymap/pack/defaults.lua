@@ -21,7 +21,7 @@ return {
     {
         id = "github.com/ttymap/ttymap-aircraft",
         source = "ttymap/ttymap-aircraft",
-        version = "v1.0.0",
+        version = "v1.1.0",
     },
     {
         id = "github.com/ttymap/ttymap-geo-quiz",
