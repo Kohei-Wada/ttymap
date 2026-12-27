@@ -21,6 +21,7 @@ https://github.com/user-attachments/assets/5cd2ad02-5a60-452e-8fff-a2ceb39839d2
 
 ```bash
 yay -S ttymap                                 # Arch Linux (AUR)
+yay -S ttymap-bin                             # Arch Linux (AUR), prebuilt for x86_64
 nix profile install github:Kohei-Wada/ttymap  # Nix
 ```
 

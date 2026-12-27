@@ -7,10 +7,11 @@
 ## Arch Linux (AUR)
 
 ```bash
-yay -S ttymap
+yay -S ttymap       # built from source
+yay -S ttymap-bin   # prebuilt for x86_64
 ```
 
-Or any other AUR helper / plain `makepkg` against [`aur.archlinux.org/ttymap.git`](https://aur.archlinux.org/packages/ttymap). Installs `/usr/bin/ttymap` + `/usr/share/ttymap/` (bundled runtime).
+Or any other AUR helper / plain `makepkg` against [`aur.archlinux.org/ttymap.git`](https://aur.archlinux.org/packages/ttymap) or [`aur.archlinux.org/ttymap-bin.git`](https://aur.archlinux.org/packages/ttymap-bin). Either installs `/usr/bin/ttymap` + `/usr/share/ttymap/` (bundled runtime).
 
 ## Nix
 
