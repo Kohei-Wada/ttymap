@@ -6,6 +6,13 @@
 local M = {}
 
 M.lines = {
+    ["0.18.0"] = {
+        { "Drive through tunnels", "A car goes through a road tunnel, lit inside" },
+        { "Shadows", "An aircraft or a car lays its shadow below it" },
+        { "Rivers and trees in 3D", "Rivers as water; trees in the near woods" },
+        { "Fly low over water", "As low as the aircraft's own shape lets it" },
+        { "The engine on another machine", "runtime.engine_command, such as ssh" },
+    },
     ["0.17.0"] = {
         { "Drive a car", "ttymap-cars: add it to ttymap.pack in init.lua" },
         { "Trains and buses in Directions", "ttymap-directions plans a journey leaving now" },

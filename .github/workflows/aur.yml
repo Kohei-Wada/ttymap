@@ -1,16 +1,21 @@
 name: AUR
 
-# Publishes packaging/PKGBUILD to aur.archlinux.org/ttymap.git for a
-# published release: pkgver from the tag, pkgrel=1, sha256 of the tag
-# tarball. First `build` makes the package from that PKGBUILD as an AUR
-# helper would (Arch container, not root, in a git clone of its own,
-# with check()) and installs it; only then does `publish` push the very
-# file it built; the action regenerates .SRCINFO. Then commits the same
-# PKGBUILD to main, so main and the AUR stay equal.
+# Publishes two AUR packages for a published release:
+# packaging/PKGBUILD to aur.archlinux.org/ttymap.git (built from the tag
+# tarball) and packaging/ttymap-bin/PKGBUILD to
+# aur.archlinux.org/ttymap-bin.git (the release's x86_64 Linux archive).
+# Each gets pkgver from the tag, pkgrel=1 and the sha256 of its source.
+# First `build` makes each package from its PKGBUILD as an AUR helper
+# would (Arch container, not root, in a git clone of its own) and
+# installs it; only then does `publish` push the very file it built; the
+# action regenerates .SRCINFO. The two packages build and publish
+# independently: one failing does not hold back the other. Then
+# `write-back` commits whatever was published to main in one commit, so
+# main and the AUR stay equal.
 #
-# Called by release.yml after it creates the release (a release made
-# with GITHUB_TOKEN fires no `release` event). Manual run: set `tag`
-# to an existing release to republish it.
+# Called by release.yml once the release and its archives exist (a
+# release made with GITHUB_TOKEN fires no `release` event). Manual run:
+# set `tag` to an existing release to republish it.
 on:
   workflow_call:
     inputs:
@@ -42,8 +47,17 @@ jobs:
     permissions:
       contents: read
     container: archlinux:base-devel@sha256:9ab5aada7a50a0605f5ec839d8f8ea9213b64739cc9a0e4785d63f3b076eff28
-    outputs:
-      sha256: ${{ steps.pkgbuild.outputs.sha256 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkgname: ttymap
+            pkgbuild: packaging/PKGBUILD
+          - pkgname: ttymap-bin
+            pkgbuild: packaging/ttymap-bin/PKGBUILD
+    env:
+      PKGNAME: ${{ matrix.pkgname }}
+      PKGBUILD: ${{ matrix.pkgbuild }}
     steps:
       - name: Install git
         run: pacman -Syu --noconfirm --needed git
@@ -53,38 +67,53 @@ jobs:
           ref: main
 
       - name: Update PKGBUILD
-        id: pkgbuild
         run: |
           pkgver="${TAG#v}"
-          curl -fsSL -o source.tar.gz "https://github.com/${{ github.repository }}/archive/refs/tags/$TAG.tar.gz"
-          sha256=$(sha256sum source.tar.gz | cut -d' ' -f1)
+          base="https://github.com/${{ github.repository }}"
+          case "$PKGNAME" in
+            ttymap)
+              curl -fsSL -o source.tar.gz "$base/archive/refs/tags/$TAG.tar.gz"
+              sha256=$(sha256sum source.tar.gz | cut -d' ' -f1)
+              ;;
+            ttymap-bin)
+              archive="ttymap-$TAG-x86_64-unknown-linux-gnu.tar.gz"
+              curl -fsSL -o "$archive" "$base/releases/download/$TAG/$archive"
+              curl -fsSL -o SHA256SUMS "$base/releases/download/$TAG/SHA256SUMS"
+              sha256sum --check --ignore-missing SHA256SUMS
+              sha256=$(sha256sum "$archive" | cut -d' ' -f1)
+              ;;
+          esac
           sed -i \
             -e "s/^pkgver=.*/pkgver=$pkgver/" \
             -e "s/^pkgrel=.*/pkgrel=1/" \
-            -e "s/^sha256sums=.*/sha256sums=('$sha256')/" \
-            packaging/PKGBUILD
+            -e "s/^\(sha256sums[a-z0-9_]*\)=.*/\1=('$sha256')/" \
+            "$PKGBUILD"
           git -c safe.directory='*' diff
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 
-      # The clone holds only the PKGBUILD, like aur.archlinux.org/ttymap.git.
+      # The clone holds only the PKGBUILD, like aur.archlinux.org/<pkgname>.git.
       - name: Build and install as an AUR helper would
         run: |
           useradd -m builder
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
-          install -d -o builder /home/builder/ttymap
-          install -m644 -o builder packaging/PKGBUILD /home/builder/ttymap/
-          runuser -u builder -- bash -c 'cd ~/ttymap && git init -q && makepkg --syncdeps --install --noconfirm'
+          install -d -o builder "/home/builder/$PKGNAME"
+          install -m644 -o builder "$PKGBUILD" "/home/builder/$PKGNAME/"
+          runuser -u builder -- bash -c "cd ~/$PKGNAME && git init -q && makepkg --syncdeps --install --noconfirm"
           test "$(ttymap --version)" = "ttymap ${TAG#v}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: PKGBUILD
-          path: packaging/PKGBUILD
+          name: built-${{ matrix.pkgname }}
+          path: ${{ matrix.pkgbuild }}
           if-no-files-found: error
 
   publish:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pkgname: [ttymap, ttymap-bin]
     steps:
       - name: Check secret
         env:
@@ -109,23 +138,32 @@ jobs:
             exit 1
           fi
 
+      # Missing when this package's build failed, which fails this leg only.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: PKGBUILD
-          path: packaging
+          name: built-${{ matrix.pkgname }}
+          path: pkg
 
       - name: Publish to AUR
         uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
         with:
-          pkgname: ttymap
-          pkgbuild: packaging/PKGBUILD
+          pkgname: ${{ matrix.pkgname }}
+          pkgbuild: pkg/PKGBUILD
           commit_username: Kohei Wada
           commit_email: 64008205+Kohei-Wada@users.noreply.github.com
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           commit_message: Update to ${{ env.TAG }}
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: published-${{ matrix.pkgname }}
+          path: pkg/PKGBUILD
+          if-no-files-found: error
+
+  # One job for both packages, so their commits to main cannot race.
   write-back:
-    needs: [build, publish]
+    needs: publish
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -134,25 +172,45 @@ jobs:
         with:
           ref: main
 
-      - name: Commit PKGBUILD to main
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: published-*
+          path: ${{ runner.temp }}/published
+
+      - name: Commit PKGBUILDs to main
         env:
-          SHA256: ${{ needs.build.outputs.sha256 }}
+          PUBLISHED: ${{ runner.temp }}/published
         run: |
           pkgver="${TAG#v}"
-          current=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
-          if [ "$(printf '%s\n%s\n' "$current" "$pkgver" | sort -V | tail -n1)" != "$pkgver" ]; then
-            echo "::notice::main is at $current, newer than $pkgver; not writing back."
+          written=()
+          for pkgname in ttymap ttymap-bin; do
+            published="$PUBLISHED/published-$pkgname/PKGBUILD"
+            if [ ! -f "$published" ]; then
+              echo "::notice::$pkgname was not published; not writing it back."
+              continue
+            fi
+            case "$pkgname" in
+              ttymap) pkgbuild=packaging/PKGBUILD ;;
+              ttymap-bin) pkgbuild=packaging/ttymap-bin/PKGBUILD ;;
+            esac
+            current=$(sed -n 's/^pkgver=//p' "$pkgbuild")
+            if [ "$(printf '%s\n%s\n' "$current" "$pkgver" | sort -V | tail -n1)" != "$pkgver" ]; then
+              echo "::notice::$pkgbuild on main is at $current, newer than $pkgver; not writing it back."
+              continue
+            fi
+            sums=$(grep '^sha256sums' "$published")
+            sed -i \
+              -e "s/^pkgver=.*/pkgver=$pkgver/" \
+              -e "s/^pkgrel=.*/pkgrel=1/" \
+              -e "s/^sha256sums.*/$sums/" \
+              "$pkgbuild"
+            git diff --quiet -- "$pkgbuild" || written+=("$pkgname")
+          done
+          if [ ${#written[@]} -eq 0 ]; then
+            echo "Nothing to write back for $TAG."
             exit 0
           fi
-          sed -i \
-            -e "s/^pkgver=.*/pkgver=$pkgver/" \
-            -e "s/^pkgrel=.*/pkgrel=1/" \
-            -e "s/^sha256sums=.*/sha256sums=('$SHA256')/" \
-            packaging/PKGBUILD
-          if git diff --quiet; then
-            echo "main already at $TAG."
-            exit 0
-          fi
+          names=$(printf '%s and ' "${written[@]}")
           git -c user.name="Kohei Wada" -c user.email=64008205+Kohei-Wada@users.noreply.github.com \
-            commit -am "build(packaging): point PKGBUILD at $TAG"
+            commit -am "build(packaging): point the ${names% and } PKGBUILD at $TAG"
           git push origin HEAD:main
