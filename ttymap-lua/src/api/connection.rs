@@ -154,7 +154,7 @@ impl UserData for Connection {
                 }
             }
         });
-        methods.add_method("send", |_, this, line: mlua::String| {
+        methods.add_method("send", |_, this, line: mlua::LuaString| {
             let mut bytes = line.as_bytes().to_vec();
             bytes.push(b'\n');
             let sent = match this.outgoing.borrow().as_ref() {

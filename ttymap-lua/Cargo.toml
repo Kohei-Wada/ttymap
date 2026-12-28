@@ -13,7 +13,7 @@ ttymap-shared = { path = "../ttymap-shared", version = "0.18.0" }
 ttymap-config = { path = "../ttymap-config", version = "0.18.0" }
 ttymap-tui = { path = "../ttymap-tui", version = "0.18.0" }
 ratatui = { version = "0.30", default-features = false, features = ["std", "all-widgets", "layout-cache", "macros", "underline-color"] }
-mlua = { version = "0.11", features = ["lua54", "vendored"] }
+mlua = { version = "0.12", features = ["lua54", "vendored"] }
 log = { version = "0.4", features = ["std"] }
 serde_json = "1"
 unicode-width = "0.2"

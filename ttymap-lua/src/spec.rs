@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use mlua::{Function, Lua, MultiValue, Table, Thread, ThreadStatus, Value};
+use mlua::{Function, Lua, MultiValue, Table, Thread, Value};
 use ttymap_engine::shared::http::FetchError;
 use ttymap_shared::key::{KeyCode, KeyEvent, KeyModifiers, parse_key_binding};
 
@@ -120,7 +120,7 @@ impl SpecRun {
                 Ok(values) => values,
                 Err(e) => return Turn::Done(Err(why(&e))),
             };
-            if self.thread.status() != ThreadStatus::Resumable {
+            if !self.thread.is_resumable() {
                 return Turn::Done(self.check());
             }
             args = MultiValue::new();
