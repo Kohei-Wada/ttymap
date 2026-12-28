@@ -101,7 +101,7 @@ fn across(quad: [V; 4], p: V) -> Option<(f64, f64)> {
     let (a, b, c) = (-cross(dl, dd), cross(e0, dd) - cross(dl, d0), cross(e0, d0));
     let eps = 1e-9;
     let roots: [Option<f64>; 2] = if a.abs() < 1e-12 {
-        [(b.abs() > 1e-15).then(|| -c / b), None]
+        [(b.abs() > 1e-15).then_some(-c / b), None]
     } else {
         let disc = b * b - 4.0 * a * c;
         if disc < 0.0 {
