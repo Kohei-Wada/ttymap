@@ -493,6 +493,7 @@ impl Blocks {
         let mut offs = Vec::with_capacity(n);
         mitres(line, width / 2.0 / m, &mut offs);
         let chord = [ground(d.on(line, s0)), ground(d.on(line, s1))];
+        let land = [ground(line[0]), ground(line[n - 1])];
         for step in walk(d, *high, m) {
             let Step {
                 seg: j,
@@ -521,8 +522,9 @@ impl Blocks {
             if !keep([lo[0], lo[1], hi[0], hi[1]]) {
                 continue;
             }
-            let z = corners
-                .map(|(p, c)| deck_z(d, *high, m, c, ground(p), chord, knee).max(d.lifted(c)));
+            let z = corners.map(|(p, c)| {
+                deck_z(d, *high, m, c, ground(p), chord, knee).max(d.landed(c, m, land))
+            });
             each(&Piece { p, z });
         }
     }
@@ -965,6 +967,21 @@ mod tests {
             alt = b.deck([x, 0.5], alt + 0.5, M, GROUND).unwrap_or(10.0);
         }
         assert!((alt - 22.0).abs() < 1e-3, "{alt}");
+    }
+
+    #[test]
+    fn a_known_bridge_comes_down_to_the_ground_its_ramp_lands_on() {
+        // 30 m above sea all along, landing at x = 0.2 and going on at
+        // x = 0.8 into a way 12 m up.
+        let mut s = slab([0.2, 0.5], [0.8, 0.5], 20.0, 12.0, [0.0, 12.0]);
+        s.deck.lift = vec![[0.0, 30.0], [0.6, 30.0]];
+        let b = Blocks::new(&[], vec![s], Vec::new(), 4096);
+        let deck = |x: f32| b.deck([f64::from(x), 0.5], 100.0, M, GROUND).unwrap();
+        assert_eq!(deck(0.2), 10.0, "at its foot");
+        assert!((deck(0.25) - 13.0).abs() < 1e-3, "6% up");
+        assert!((deck(0.5) - 28.0).abs() < 1e-3, "still 6% up");
+        assert_eq!(deck(0.55), 30.0, "at its height");
+        assert_eq!(deck(0.79), 30.0, "where it goes on");
     }
 
     #[test]

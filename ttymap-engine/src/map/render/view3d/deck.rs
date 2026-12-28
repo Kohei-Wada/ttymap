@@ -51,6 +51,19 @@ impl Deck {
         }
     }
 
+    /// As [`Deck::lifted`], come down at `RAMP` to `ground`, the metres
+    /// above sea at each end of its line, at the ends on the ground, `m`
+    /// metres a tile unit.
+    pub(super) fn landed(&self, s: f32, m: f32, ground: [f32; 2]) -> f32 {
+        let len = self.along[self.along.len() - 1];
+        let from = [s - self.inset[0], len - self.inset[1] - s];
+        (0..2)
+            .filter(|&e| self.ends[e] == 0.0)
+            .fold(self.lifted(s), |z, e| {
+                z.min(ground[e] + RAMP * m * from[e].max(0.0))
+            })
+    }
+
     /// The highest it stands on a known bridge, -inf on none.
     pub(super) fn top(&self) -> f32 {
         self.lift.iter().fold(f32::NEG_INFINITY, |t, p| t.max(p[1]))
