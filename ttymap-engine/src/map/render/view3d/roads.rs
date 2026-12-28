@@ -675,11 +675,15 @@ impl<O: Out> Painter<O> {
                         [t[0], t[1], terrain::z_at(cam, place, lift, p, t)]
                     };
                     let chord = [at(d.on(line, s0))[2], at(d.on(line, s1))[2]];
+                    let sea = |p: [f32; 2], q: [f32; 3]| terrain::sea_z(cam, lift, p, [q[0], q[1]]);
+                    let land = [line[0], line[line.len() - 1]].map(|p| {
+                        let q = at(p);
+                        q[2] - sea(p, q)
+                    });
                     let raise = |p: [f32; 2], s: f32, knee: [f32; 2]| {
                         let mut q = at(p);
-                        let sea = terrain::sea_z(cam, lift, p, [q[0], q[1]]);
                         q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord, knee)
-                            .max(d.lifted(s) + sea);
+                            .max(d.landed(s, place.scale, land) + sea(p, q));
                         q
                     };
                     let id = self.next_id;
@@ -1701,19 +1705,25 @@ mod tests {
 
     #[test]
     fn a_deck_is_drawn_as_high_as_it_answers() {
-        drawn_as_answered(false, 0.0);
+        drawn_as_answered(false, 0.0, f32::NEG_INFINITY);
     }
 
     #[test]
     fn a_known_bridge_is_drawn_as_high_as_it_answers() {
-        drawn_as_answered(true, 25.0);
+        drawn_as_answered(true, 25.0, f32::NEG_INFINITY);
+    }
+
+    #[test]
+    fn a_known_bridge_landing_under_its_height_is_drawn_as_high_as_it_answers() {
+        drawn_as_answered(true, 25.0, 75.0);
     }
 
     /// Draws a ramp up from a street to a level bridge, and a higher
     /// bridge that goes on from its middle, over hills, the level one
-    /// `lifted` as a known bridge and the view's pivot `pivot` m up, and
-    /// asks where each was drawn how high its deck stands.
-    fn drawn_as_answered(lifted: bool, pivot: f32) {
+    /// `lifted` as a known bridge no lower than `least` m above sea and
+    /// the view's pivot `pivot` m up, and asks where each was drawn how
+    /// high its deck stands.
+    fn drawn_as_answered(lifted: bool, pivot: f32, least: f32) {
         use super::super::blocks::{Blocks, Slab};
         use super::super::{Bands, Painter};
         use crate::map::terrain::grid::Grid;
@@ -1730,6 +1740,19 @@ mod tests {
                 &[(2000, 1000), (2000, 200)],
             ),
         ]);
+        let slabs = |scene: &Scene| {
+            let slabs = scene.decks.iter().map(|d| {
+                let w = &scene.ways[d.way];
+                Slab {
+                    line: w.rings[d.ring].clone(),
+                    width: w.what.width,
+                    high: w.what.deck,
+                    deck: d.clone(),
+                }
+            });
+            Arc::new(Blocks::new(&[], slabs.collect(), Vec::new(), 4096))
+        };
+        let own = slabs(&scene);
         if lifted {
             // Up to 90 m above sea in its middle, in from the ramp.
             let d = &mut scene.decks[0];
@@ -1737,27 +1760,16 @@ mod tests {
             d.lift = (0..=40)
                 .map(|i| {
                     let s = len * i as f32 / 40.0;
-                    [s, 90.0 - 300.0 * (s / len - 0.5).abs()]
+                    [s, (90.0 - 300.0 * (s / len - 0.5).abs()).max(least)]
                 })
                 .collect();
-            let slabs = scene
-                .decks
-                .iter()
-                .map(|d| {
-                    let w = &scene.ways[d.way];
-                    Slab {
-                        line: w.rings[d.ring].clone(),
-                        width: w.what.width,
-                        high: w.what.deck,
-                        deck: d.clone(),
-                    }
-                })
-                .collect();
-            scene.blocks = Arc::new(Blocks::new(&[], slabs, Vec::new(), 4096));
+            scene.blocks = slabs(&scene);
         }
         let scene = Arc::new(scene);
+        // A known bridge comes down at RAMP to where it lands: hills it rises over.
+        let hills = if lifted { 5.0 } else { 30.0 };
         let grid = Arc::new(Grid::from_fn(|[u, v]| {
-            40.0 + 30.0 * (u * 9.0).sin() * (v * 7.0 + 1.0).cos()
+            40.0 + hills * (u * 9.0).sin() * (v * 7.0 + 1.0).cos()
         }));
         let ground = |p: [f32; 2]| grid.at(p);
         // Near enough that each is a band: drawn as one line, a deck stands
@@ -1822,7 +1834,8 @@ mod tests {
                             (answer - drawn).abs() < 0.01,
                             "at {u}, {v}: drawn {drawn}, answered {answer}"
                         );
-                        if answer > 80.0 {
+                        let plain = own.deck(at.map(f64::from), f32::INFINITY, m, ground);
+                        if answer > plain.unwrap_or(ground(at)) + 1.0 {
                             high += 1;
                         }
                         match (u, v) {
@@ -1836,7 +1849,7 @@ mod tests {
             }
         }
         assert!(ramp > 0 && level > 0 && joint > 0, "{ramp} {level} {joint}");
-        assert_eq!(high > 0, lifted, "{high} points over 80 m");
+        assert_eq!(high > 0, lifted, "{high} points over its own height");
     }
 
     #[test]
