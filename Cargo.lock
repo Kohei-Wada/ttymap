@@ -2767,7 +2767,7 @@ dependencies = [
 name = "ttymap-app"
 version = "0.19.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "cargo-husky",
  "clap",
  "compact_str",
@@ -2795,7 +2795,7 @@ dependencies = [
 name = "ttymap-cli"
 version = "0.19.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "clap",
  "crossterm",
  "serde_json",
