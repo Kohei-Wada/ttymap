@@ -23,11 +23,17 @@ local flame = require("plugin.tps.flame")
 local splash = require("plugin.tps.splash")
 local hangar = require("plugin.tps.hangar")
 local camera = require("plugin.tps.camera")
+local plane = require("plugin.tps.plane")
 
 -- Seconds to wait for the ground under the start to load.
 local GROUND_WAIT = 3
 -- Below this many dots across, an aircraft with a `far` drawing draws it.
 local FAR_DOTS = 14
+
+-- A step over this many times the aircraft's top speed is a jump, not a speed.
+local JUMP = 2
+-- A frame this long, and this many times the one before, is a pause the aircraft did not move through.
+local PAUSE, PAUSE_RATIO = 0.5, 4
 
 -- Seconds without a wheel notch that end a swipe; a swipe steps the camera once.
 local WHEEL_GAP = 0.25
@@ -109,10 +115,30 @@ local function metres(a, b)
     return math.sqrt(north * north + east * east + (b.alt - a.alt) ^ 2)
 end
 
--- What other plugins see of the aircraft at pose `p`, `dt` seconds after the last.
-local function report(s, p, dt)
+-- The top speed of aircraft `a` at `alt` metres, in m/s.
+local function top(a, alt)
+    local h = a.handling
+    if type(h) == "table" and type(h.max_speed) == "number" and h.max_speed > 0 then return plane.top(h, alt) end
+    return dials.top_kmh(a) / 3.6
+end
+
+-- The speed from pose `before` to `p` in `dt`; the last one where the
+-- aircraft was put somewhere else or the frame was a pause.
+local function speed(s, before, p, dt, prev)
+    if not before or dt <= 0 then return 0 end
+    local held = prev and prev.speed or 0
+    if prev and dt > PAUSE and dt > PAUSE_RATIO * prev.dt then return held end
+    local v = metres(before, p) / dt
+    if v > JUMP * top(s.kind.aircraft, math.max(before.alt, p.alt)) then return held end
+    return v
+end
+
+-- What other plugins see of the aircraft at pose `p`, `dt` seconds after
+-- the last; `new` in the first step of an aircraft started or switched to.
+local function report(s, p, dt, new)
     local e = s.kind
-    local before = s.flight or s.started
+    local prev = not new and s.flight or nil
+    local before = prev or s.started
     return {
         id = e.id,
         name = e.aircraft.name,
@@ -123,7 +149,7 @@ local function report(s, p, dt)
         heading = p.heading % 360,
         pitch = p.pitch,
         roll = p.roll,
-        speed = before and dt > 0 and metres(before, p) / dt or 0,
+        speed = speed(s, before, p, dt, prev),
         dt = dt,
     }
 end
@@ -246,7 +272,7 @@ local function tick(frame, dt)
     local view = camera.chase(s.camera, s.kind, s.craft, s.cockpit, s.chase, frame, p, dt)
     place(s, frame, p)
     s.follower:set(view)
-    s.flight = report(s, p, dt)
+    s.flight = report(s, p, dt, new)
     -- No flame without the aircraft it comes from.
     if config.afterburner and a.exhaust and not s.cockpit and not s.camera.inside then
         flame.step(s.flame, a.exhaust, p, s.flight.speed, dt)

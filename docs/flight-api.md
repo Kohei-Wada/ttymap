@@ -145,7 +145,7 @@ raises is dropped with an error notification, and the flight flies on.
 | `id`, `name` | The aircraft's id (the last part of its module's name) and its row in *Fly* |
 | `lon`, `lat`, `alt` | Where it is, `alt` in metres above the sea |
 | `heading`, `pitch`, `roll` | Degrees, as `pose` gives them; `heading` in `0..360` |
-| `speed` | Metres a second it moved along its path in this step |
+| `speed` | Metres a second it moved along its path in this step; where it was put somewhere else, or the frame was a long pause, the speed of the step before |
 | `span` | Metres from wingtip to wingtip of its drawing |
 | `dt` | Seconds it moved by in this step, the `dt` of this frame's tick |
 
