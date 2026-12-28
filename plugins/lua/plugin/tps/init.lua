@@ -1,8 +1,8 @@
 -- tps — fly an aircraft over the 3D map, with the camera chasing it.
 --
 -- `f` flies the default aircraft where the map is centred, in 3D, and
--- stops whatever flies. `:` *Fly* lists the aircraft: Enter flies one,
--- switches to it in flight, or stops the one flying. While one flies,
+-- stops whatever flies. `:` *Fly* lists the aircraft that fly: Enter
+-- flies one, switches to it in flight, or stops the one flying. While one flies,
 -- its keys take the map's (`?` lists them), the zoom keys and the wheel
 -- step the camera, and the map's turn and pitch keys and a drag look
 -- around it, unless the aircraft takes them. Keys the flight does not
@@ -484,7 +484,10 @@ function M.setup(opts)
         id = "tps_fly",
         label = "Fly",
         invoke = function()
-            local all = fleet()
+            local all = {}
+            for _, e in ipairs(fleet()) do
+                if e.aircraft.flies ~= false then all[#all + 1] = e end
+            end
             local by_f = default()
             local rows = all
             ttymap.palette.open({
