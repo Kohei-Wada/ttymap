@@ -132,6 +132,12 @@ pub struct App {
     control: control::Pending,
     /// A `Draw` is asked for and not yet sent.
     draw_due: bool,
+    /// Why Restart ttymap does nothing here, if it does nothing.
+    restart_refused: Option<&'static str>,
+    /// The view to start again at, once Restart ttymap stopped the loop.
+    restart: Option<crate::restart::View>,
+    /// The view the last ttymap quit at, set before the first draw.
+    restore: Option<crate::restart::View>,
 }
 
 /// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
@@ -228,7 +234,25 @@ impl App {
             frame_draw: 0,
             control: control::Pending::default(),
             draw_due: false,
+            restart_refused: Some("Restart ttymap needs a terminal"),
+            restart: None,
+            restore: None,
         }
+    }
+
+    /// Let Restart ttymap quit, or say why it does not.
+    pub fn allow_restart(&mut self, refused: Option<&'static str>) {
+        self.restart_refused = refused;
+    }
+
+    /// Start at `view`, over the start position and `-c`'s moves.
+    pub fn restore(&mut self, view: crate::restart::View) {
+        self.restore = Some(view);
+    }
+
+    /// The view Restart ttymap quit at, once the loop stopped for it.
+    pub fn take_restart(&mut self) -> Option<crate::restart::View> {
+        self.restart.take()
     }
 
     /// The configured idle wake-up interval — `main` reads this when
@@ -260,6 +284,12 @@ impl App {
         // change to apply, just needs a frame.
         self.lua.set_now(Instant::now());
         self.apply_lua_ops();
+        if let Some(view) = self.restore.take() {
+            for action in view.actions() {
+                self.map_state.process_action(&action);
+            }
+            self.report_camera_ends();
+        }
         self.request_map_redraw();
         self.publish_pending();
 
@@ -624,6 +654,16 @@ impl App {
                 self.request_map_redraw();
             }
             UserCommand::RestartEngine => self.restart_engine(),
+            UserCommand::RestartTtymap => match self.restart_refused {
+                Some(why) => self.pending_events.push(Event::Notify {
+                    message: why.into(),
+                    level: Level::Warn,
+                }),
+                None => {
+                    self.restart = Some(crate::restart::View::of(&self.map_state));
+                    self.running = false;
+                }
+            },
         }
     }
 

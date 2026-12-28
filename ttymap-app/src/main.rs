@@ -108,6 +108,7 @@ struct Cli {
 }
 
 fn main() {
+    let restored = ttymap_app::restart::take_view();
     let cli = Cli::parse();
 
     if cli.command.is_some() && cli.startup.is_some() {
@@ -214,16 +215,32 @@ fn main() {
         return;
     }
 
-    if let Err(e) = run_event_loop(cli, dirs) {
-        eprintln!("Error: {e}");
-        std::process::exit(1);
+    match run_event_loop(cli, dirs, restored) {
+        Ok(None) => {}
+        #[cfg(unix)]
+        Ok(Some(view)) => {
+            let e = ttymap_app::restart::exec(&view);
+            eprintln!("ttymap: restart: {e}");
+            std::process::exit(1);
+        }
+        #[cfg(not(unix))]
+        Ok(Some(_)) => {}
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
 /// Composition root: loads Lua, starts the engine, builds the `App`
 /// and runs it headless or in the terminal. Every thread handle joins
 /// in its `Drop` impl, so teardown is just RAII at end of scope.
-fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::error::Error>> {
+/// Returns the view to start again at after Restart ttymap.
+fn run_event_loop(
+    cli: Cli,
+    dirs: Option<AppDirs>,
+    restored: Option<ttymap_app::restart::View>,
+) -> Result<Option<ttymap_app::restart::View>, Box<dyn std::error::Error>> {
     let (lua, mut config, keymap) = load_lua(dirs.clone(), cli.startup.as_deref());
     #[cfg(unix)]
     let listening = cli.listen.is_some();
@@ -298,9 +315,20 @@ fn run_event_loop(cli: Cli, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::er
         lua,
     );
 
+    if let Some(view) = restored {
+        app.restore(view);
+    }
     if cli.headless {
-        run_headless(app, cols, rows, &event_rx, &event_tx)
+        run_headless(app, cols, rows, &event_rx, &event_tx).map(|()| None)
     } else {
+        #[cfg(unix)]
+        app.allow_restart(
+            cli.record
+                .is_some()
+                .then_some("Restart ttymap is off while --record writes a file"),
+        );
+        #[cfg(not(unix))]
+        app.allow_restart(Some("Restart ttymap is not available on Windows"));
         match cell_aspect {
             Some(Some(cell)) => app.set_dot_aspect(cell / 2.0),
             Some(None) => app.read_dot_aspect(ttymap_app::cell_size::dot_aspect),
@@ -426,7 +454,7 @@ fn run_in_terminal(
     dirs: Option<&AppDirs>,
     event_rx: &std::sync::mpsc::Receiver<AppEvent>,
     event_tx: &std::sync::mpsc::Sender<AppEvent>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<ttymap_app::restart::View>, Box<dyn std::error::Error>> {
     let mut terminal = ttymap_app::terminal::init()?;
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
     // Push the kitty keyboard protocol's DISAMBIGUATE flag so
@@ -479,5 +507,6 @@ fn run_in_terminal(
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableMouseCapture);
     ratatui::restore();
     log::info!("terminal restored, exiting");
-    run_result.map_err(Into::into)
+    run_result?;
+    Ok(app.take_restart())
 }

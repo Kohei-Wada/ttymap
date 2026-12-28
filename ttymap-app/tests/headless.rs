@@ -207,3 +207,16 @@ fn size_needs_headless() {
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     assert!(stderr(&out).contains("--headless"), "{}", stderr(&out));
 }
+
+#[test]
+fn a_headless_app_does_not_restart() {
+    let tmp = home("restart");
+    let home = tmp.path();
+    let (child, socket) = start(home, &["--listen-lua"]);
+    ctl(home, &socket, &["lua", "kept = 7"]);
+    ctl(home, &socket, &["send", r#"{"type":"RestartTtymap"}"#]);
+    let kept = stdout(&ctl(home, &socket, &["lua", "return kept"]));
+    assert_eq!(kept.trim(), "7");
+    let out = quit(home, &socket, child);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
