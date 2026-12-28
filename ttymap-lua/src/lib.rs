@@ -292,6 +292,9 @@ mod docs_tests;
 mod find_tests;
 
 #[cfg(test)]
+mod held_tests;
+
+#[cfg(test)]
 mod help_tests;
 
 #[cfg(test)]
