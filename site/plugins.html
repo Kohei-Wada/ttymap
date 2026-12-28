@@ -18,16 +18,12 @@
 <main>
 <section class="plugins" aria-labelledby="own">
 <h2 id="own">In ttymap's repository</h2>
-<p class="from">Two plugins, one line: <code>{ "Kohei-Wada/ttymap" }</code>. <code>plugins = { ... }</code> picks among them.</p>
+<p class="from">The flight, in one line: <code>{ "Kohei-Wada/ttymap" }</code>.</p>
 <div class="plugs">
 <article id="tps"><figure class="film" data-film="" data-name="film-wingman" data-label="the flight film"><img class="still" src="img/plugin-tps.png" width="1280" height="1034" alt="Three aircraft flying together over Tokyo at dusk, with what their pilots say written at the top" loading="lazy"><button class="pause" hidden>Pause</button></figure>
 <h3><code>tps</code></h3><p>Fly an airliner, a fighter, a drone or the shuttle over the 3D map, or your own aircraft.</p>
 <pre><code>{ "Kohei-Wada/ttymap", opts = { tps = { default = "shuttle" } } },</code></pre>
 <a href="https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/tps">Kohei-Wada/ttymap</a></article>
-<article id="satellite"><figure class="film" data-film="" data-name="film-iss" data-label="the satellite film"><img class="still" src="img/plugin-satellite.png" width="1280" height="714" alt="The space shuttle beside the International Space Station over the Pacific, a list of satellites top left" loading="lazy"><button class="pause" hidden>Pause</button></figure>
-<h3><code>satellite</code></h3><p>The ISS, Hubble and other satellites where they are now, as models at their height in 3D.</p>
-<pre><code>{ "ttymap/ttymap-satellite" },</code></pre>
-<a href="https://github.com/ttymap/ttymap-satellite">ttymap/ttymap-satellite</a></article>
 </div>
 </section>
 <section class="plugins" aria-labelledby="org">
@@ -38,6 +34,10 @@
 <h3><code>aircraft</code></h3><p>What is in the air now, from the OpenSky network: arrows on the map, and their callsigns, altitudes and speeds in a list.</p>
 <pre><code>{ "ttymap/ttymap-aircraft", opts = { max_count = 50 } },</code></pre>
 <a href="https://github.com/ttymap/ttymap-aircraft">ttymap/ttymap-aircraft</a></article>
+<article id="satellite"><img src="img/plugin-satellite.png" width="1280" height="714" alt="The International Space Station in 3D above the Pacific off British Columbia, the list of satellites top left" loading="lazy">
+<h3><code>satellite</code></h3><p>The ISS, Hubble and other satellites where they are now, as models at their height in 3D.</p>
+<pre><code>{ "ttymap/ttymap-satellite" },</code></pre>
+<a href="https://github.com/ttymap/ttymap-satellite">ttymap/ttymap-satellite</a></article>
 <article id="quake"><img src="img/plugin-quake.png" width="1280" height="720" alt="Earthquakes of the past day as markers on the globe over the western Pacific, beside a list of their magnitudes, places and times" loading="lazy">
 <h3><code>quake</code></h3><p>Earthquakes of magnitude 2.5 and more in the past day, from USGS: markers and a list.</p>
 <pre><code>{ "ttymap/ttymap-quake" },</code></pre>
