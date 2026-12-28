@@ -76,11 +76,23 @@ error("loaded: " .. table.concat(loaded, " ") .. ";", 0)"#;
         .expect("run ttymap");
     let stderr = String::from_utf8_lossy(&out.stderr);
 
-    assert!(stderr.contains("loaded: userprobe;"), "{stderr}");
+    // Elsewhere the config layer is the platform's own directory, not under `XDG_CONFIG_HOME`.
+    let user = cfg!(target_os = "linux");
+    let loaded = if user {
+        "loaded: userprobe;"
+    } else {
+        "loaded: ;"
+    };
+    assert!(stderr.contains(loaded), "{stderr}");
     let mut ran: Vec<String> = fs::read_dir(&marks)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     ran.sort();
-    assert_eq!(ran, ["package", "user"], "{stderr}");
+    let expected: &[&str] = if user {
+        &["package", "user"]
+    } else {
+        &["package"]
+    };
+    assert_eq!(ran, expected, "{stderr}");
 }
