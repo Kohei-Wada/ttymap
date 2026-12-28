@@ -20,12 +20,12 @@ Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/tt
 | `minimap` | In 3D, a small flat map bottom left around the camera or the flying aircraft, heading up; `M` shows and hides it: [Minimap](3d-view.md#minimap). |
 | `plugins` | `:` palette → a window with where the loaded plugins come from, their versions, and what failed to install; Enter opens a row, `u` updates, `R` restores. |
 | `quake` ⬇ [ttymap-quake](https://github.com/ttymap/ttymap-quake) | Earthquakes of magnitude 2.5 and more in the past 24 hours, from USGS: markers and a list; it jumps to the strongest. |
-| `satellite` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/satellite) | Where the ISS, Hubble and other satellites are now, from CelesTrak's orbits. In 3D each is a model at its height, about ten cells across far off and true size near. |
+| `satellite` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/satellite) | Where the ISS, Hubble and other satellites are now, from CelesTrak's orbits. In 3D each is a model at its height, about ten cells across far off and true size near. *Toggle satellite* has the id `satellite`. |
 | `scalebar` | Bottom-right scale; in 3D the scale at the screen's center. |
 | `sky` | `:` palette → *Sky*: hold the 3D view's [sky](configuration.md#sky) at a time of day, follow the clock again, or turn it off, for the session. Escape puts the old one back. |
 | `search` | `s` → search the world for a place or an address with Nominatim and Photon, and GSI for a Japanese address ([`goto`](scripting.md) says how), on Enter. Each result shows its distance and direction and what it is, in its map color; near places come first. Enter flies there and zooms to show the place whole, street level for a point, zoom 10 for a mountain; it does not zoom out when the place is already near the view. |
 | `terminator` ⬇ [ttymap-terminator](https://github.com/ttymap/ttymap-terminator) | The line between day and night, with where the sun and the opposite point are overhead. |
-| `tps` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/tps) | `f` → fly an airliner, a fighter, a drone, a shuttle or your own aircraft over the 3D map, chosen with *Fly* in the `:` palette: [Flight](flight.md). |
+| `tps` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/tps) | `f` → fly an airliner, a fighter, a drone, a shuttle or your own aircraft over the 3D map, chosen with *Fly* in the `:` palette: [Flight](flight.md). *Fly* has the id `tps_fly`, *Flight: look back* `tps_look_back_toggle`. |
 | `turn_hint` | Says how to open help at each start until it is opened, then, after an update, that it has what's new; and how to turn the camera in 3D. |
 | `wiki` ⬇ [ttymap-wiki](https://github.com/ttymap/ttymap-wiki) | Wikipedia articles near the map's center, as markers and a list; Enter shows the first paragraph. |
 

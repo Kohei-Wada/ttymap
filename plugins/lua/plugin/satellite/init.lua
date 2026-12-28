@@ -33,6 +33,7 @@ local s = require("plugin.satellite.satellites").make({
 })
 
 ttymap.register_palette_command({
+    id = "satellite",
     label = "Toggle satellite",
     invoke = s.toggle,
 })

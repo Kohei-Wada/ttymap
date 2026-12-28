@@ -75,8 +75,9 @@ fn checkout_registers_the_same_surface() {
     assert_eq!(vm.ticks.len(), 10);
     assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
     let registry = vm.registry.borrow();
-    // Seven keys, and `sky` and the two of `areas`, which have none until a user binds one.
-    assert_eq!(registry.key_count(), 10);
+    // Seven keys, and `sky`, `satellite` and the two each of `areas` and of
+    // the flight's palette, which have none until a user binds one.
+    assert_eq!(registry.key_count(), 13);
     for key in "/?cfmsM".chars() {
         assert!(
             registry
