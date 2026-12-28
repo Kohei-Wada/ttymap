@@ -328,17 +328,16 @@ The binary builds an ordered list of runtime layers (Neovim-style
 runtimepath). Higher layers shadow lower ones — drop a
 `~/.config/ttymap/lua/plugin/wiki.lua` to replace ttymap's `wiki`.
 
-1. `$TTYMAP_RUNTIME` — env override (escape hatch for hackers / CI / multiple checkouts)
+1. `$TTYMAP_RUNTIME` — env override (CI, other checkouts)
 2. `<workspace-root>/runtime` — debug builds only (dev wins over stale install)
 3. `$XDG_CONFIG_HOME/ttymap` (default `~/.config/ttymap`) — user overrides
 4. `$XDG_DATA_HOME/ttymap` (default `~/.local/share/ttymap`) — `make install` target
 5. `/usr/local/share/ttymap`, then `/usr/share/ttymap` — distro packages
 
-A layer counts when its directory exists.
-The user-tier is empty by default; you opt in by creating
-`~/.config/ttymap/lua/plugin/` (require-able plugin modules — activate
-by adding a `require "plugin.<name>"` to your init.lua) or
-`~/.config/ttymap/lua/` (`require`'d shared libs).
+A layer counts when its directory exists. ttymap searches only these
+layers and its packages for Lua: not the directory it starts in, nor
+`$LUA_PATH`. Your own modules go in `~/.config/ttymap/lua/`; a
+`require "plugin.<name>"` in init.lua loads one from its `plugin/`.
 
 ## File locations
 

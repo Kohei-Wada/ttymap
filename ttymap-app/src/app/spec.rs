@@ -144,7 +144,7 @@ fn init_lua(runtime: &Path, dir: &Path, main: Option<&str>) -> String {
         .collect();
     let main = main.map_or("nil".to_string(), |m| format!("{m:?}"));
     format!(
-        r#"local runtime, own = [==[{runtime}/lua/?/init.lua;]==], [==[{dir}/lua/?.lua;{dir}/lua/?/init.lua;{dir}/test/?.lua;]==]
+        r#"local runtime, own = [==[{runtime}/lua/?/init.lua]==], [==[;{dir}/lua/?.lua;{dir}/lua/?/init.lua;{dir}/test/?.lua]==]
 local _, at = package.path:find(runtime, 1, true)
 package.path = package.path:sub(1, at) .. own .. package.path:sub(at + 1)
 local list = {{}}
