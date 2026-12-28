@@ -52,7 +52,7 @@ jobs:
           [ -n "$sha" ] || { echo "::error::no live deployment of github-pages"; exit 1; }
           echo "Published: $sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.published.outputs.sha || github.sha }}
       - name: Install mdBook
