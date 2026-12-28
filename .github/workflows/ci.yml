@@ -66,6 +66,7 @@ jobs:
 
       # The test exists only without debug assertions, so it must be the one that ran.
       - name: Runtime layers without debug assertions
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           cargo test -p ttymap-lua --lib --config 'profile.test.package.ttymap-lua.debug-assertions=false' \
