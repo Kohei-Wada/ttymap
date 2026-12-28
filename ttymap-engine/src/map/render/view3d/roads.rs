@@ -252,6 +252,25 @@ impl Kerbs {
     }
 }
 
+/// The piece of a band's quad, and of its middle from `a` to `b`, from
+/// `from` to `t` along it.
+fn piece(
+    quad: Quad,
+    (a, b): ([f32; 2], [f32; 2]),
+    from: f32,
+    t: f32,
+) -> (Quad, ([f32; 2], [f32; 2])) {
+    (
+        [
+            lerp(quad[0], quad[1], from),
+            lerp(quad[0], quad[1], t),
+            lerp(quad[3], quad[2], t),
+            lerp(quad[3], quad[2], from),
+        ],
+        (lerp(a, b, from), lerp(a, b, t)),
+    )
+}
+
 /// Where the ground under each corner of a band's quad is read: under
 /// the corner, or for a water band under its middle from `a` to `b`.
 fn read_at(quad: Quad, centre: Option<([f32; 2], [f32; 2])>) -> Quad {
@@ -906,8 +925,32 @@ impl<O: Out> Painter<O> {
 
     /// A band's quad (tile units) filled on the ground in sparse dots of
     /// its road's color; a water band's level across with its middle,
-    /// `centre`.
+    /// `centre`, and in pieces between where that crosses the terrain's
+    /// cells, so it follows the ground along its middle as its kerbs do.
     fn band_fill(
+        &mut self,
+        cam: &Camera,
+        place: Placement,
+        lift: Option<TileGround<'_>>,
+        quad: [[f32; 2]; 4],
+        centre: Option<([f32; 2], [f32; 2])>,
+        color: Color,
+    ) {
+        let (Some((a, b)), Some(g)) = (centre, lift) else {
+            return self.band_piece(cam, place, lift, quad, centre, color);
+        };
+        let mut stops = std::mem::take(&mut self.stops);
+        terrain::grid_stops(a, b, g.cells(), &mut stops);
+        let mut from = 0.0;
+        for &t in &stops {
+            let (part, middle) = piece(quad, (a, b), from, t);
+            self.band_piece(cam, place, lift, part, Some(middle), color);
+            from = t;
+        }
+        self.stops = stops;
+    }
+
+    fn band_piece(
         &mut self,
         cam: &Camera,
         place: Placement,
@@ -1416,6 +1459,31 @@ mod tests {
         let quad = [[0.1, 0.49], [0.3, 0.49], [0.3, 0.51], [0.1, 0.51]];
         assert_eq!(read_at(quad, Some((a, b))), [a, b, b, a]);
         assert_eq!(read_at(quad, None), quad);
+    }
+
+    #[test]
+    fn a_river_band_is_filled_in_pieces_level_along_the_ground_of_its_middle() {
+        use crate::map::terrain::grid::{Grid, N};
+        let grid = Grid::from_fn(|[u, v]| 40.0 * (u * 9.0).sin() * (v * 7.0 + 1.0).cos());
+        let (a, b) = ([0.1, 0.2], [0.6, 0.45]);
+        let quad = [[0.1, 0.19], [0.6, 0.44], [0.6, 0.46], [0.1, 0.21]];
+        let mid = |(p, q): ([f32; 2], [f32; 2])| {
+            (grid.at(lerp(p, q, 0.5)) - (grid.at(p) + grid.at(q)) / 2.0).abs()
+        };
+        assert!(mid((a, b)) > 1.0, "the ground is not straight under it");
+        let mut stops = Vec::new();
+        terrain::grid_stops(a, b, [N, N], &mut stops);
+        let mut from = 0.0;
+        let mut last = [quad[0], quad[3]];
+        for &t in &stops {
+            let (p, middle) = piece(quad, (a, b), from, t);
+            assert_eq!([p[0], p[3]], last, "pieces meet");
+            assert!(mid(middle) < 1e-3, "{from}..{t}: {}", mid(middle));
+            last = [p[1], p[2]];
+            from = t;
+        }
+        let gap = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+        assert!(gap(last[0], quad[1]) < 1e-6 && gap(last[1], quad[2]) < 1e-6);
     }
 
     #[test]
