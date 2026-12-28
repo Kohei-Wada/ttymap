@@ -604,28 +604,45 @@ local function slide(p, dt, body, lon0, lat0, alt0, least)
     end
 end
 
--- Metres the lowest of `pts` reaches under the origin, rolled `bank` and
--- pitched `pitch` degrees as the 3D view draws a model.
-local function below(pts, bank, pitch)
-    local sr, cr = math.sin(math.rad(bank)), math.cos(math.rad(bank))
-    local sp, cp = math.sin(math.rad(pitch)), math.cos(math.rad(pitch))
-    local least = 0
-    for _, c in ipairs(pts) do
-        least = math.min(least, c[2] * sp + (c[3] * cr - c[1] * sr) * cp)
+-- `floor(ground, pitch, roll)`: the least metres above the sea for the
+-- origin of a model drawn with `lists` (its `segments` and `faces`, as
+-- `ttymap.map.add_model` takes them), posed `pitch` and `roll` degrees as
+-- the 3D view draws it, that keep its lowest point WATER_GAP m over water
+-- at `ground` m above the sea (the sea if nil or under it). What is not a
+-- point of three numbers is passed over.
+function M.over_water(lists)
+    local pts = {}
+    for _, list in ipairs(lists) do
+        for _, c in ipairs(list) do
+            for i = 1, #c - 2, 3 do
+                local x, y, z = c[i], c[i + 1], c[i + 2]
+                if type(x) == "number" and type(y) == "number" and type(z) == "number" then
+                    pts[#pts + 1] = { x, y, z }
+                end
+            end
+        end
     end
-    return -least
+    return function(ground, pitch, roll)
+        local sp, cp = math.sin(math.rad(pitch)), math.cos(math.rad(pitch))
+        local sr, cr = math.sin(math.rad(roll or 0)), math.cos(math.rad(roll or 0))
+        local least = 0
+        for _, c in ipairs(pts) do
+            least = math.min(least, c[2] * sp + (c[3] * cr - c[1] * sr) * cp)
+        end
+        return math.max(ground or 0, 0) - least + M.WATER_GAP
+    end
 end
 
 -- How many metres over the ground `p` keeps, as a function of its
 -- attitude: low over water, CLEARANCE elsewhere.
-local function clearance(p, dt, pts)
+local function clearance(p, dt, floor)
     local rise = p.speed * math.sin(math.rad(M.PULL_UP)) * math.min(dt, MAX_DT)
     p.wet = ttymap.world.water(p.lon, p.lat)
     p.lift = p.wet and 0 or math.min(M.CLEARANCE, (p.lift or M.CLEARANCE) + rise)
-    return function() return math.max(p.lift, below(pts, p.bank, p.pitch) + M.WATER_GAP) end
+    return function() return math.max(p.lift, floor(0, p.pitch, p.bank)) end
 end
 
-local function step(p, dt, ground_at, body, pts)
+local function step(p, dt, ground_at, body, floor)
     if not p.placed then
         -- Start over a building it would start in.
         p.placed = true
@@ -641,7 +658,7 @@ local function step(p, dt, ground_at, body, pts)
     local ground = ground_at(p.lon, p.lat)
     if ground then p.ground = ground end
     local lon0, lat0, alt0 = p.lon, p.lat, p.alt
-    local clear = clearance(p, dt, pts)
+    local clear = clearance(p, dt, floor)
     local pushed = M.step(p, dt, p.ground, clear)
     p.pressed = pushed
     if not p.orbit then slide(p, dt, body, lon0, lat0, alt0, math.max(p.ground or 0, 0) + clear()) end
@@ -765,22 +782,8 @@ function M.aircraft(spec)
     spec.start = spec.start or function(at, old) return start(handling, at, old) end
     spec.keys = spec.keys or (handling.orbit_above and M.ORBIT_KEYS or M.KEYS)
     local body = spec.body or 4
-    -- Its corners, for its lowest point; what is not a point of three numbers is passed over.
-    local pts = {}
-    local function corner(c, i)
-        local x, y, z = c[i], c[i + 1], c[i + 2]
-        if type(x) == "number" and type(y) == "number" and type(z) == "number" then pts[#pts + 1] = { x, y, z } end
-    end
-    for _, s in ipairs(spec.shape) do
-        corner(s, 1)
-        corner(s, 4)
-    end
-    for _, f in ipairs(spec.faces or {}) do
-        for i = 1, #f, 3 do
-            corner(f, i)
-        end
-    end
-    spec.step = spec.step or function(p, dt, ground_at) return step(p, dt, ground_at, body, pts) end
+    local floor = M.over_water({ spec.shape, spec.faces or {} })
+    spec.step = spec.step or function(p, dt, ground_at) return step(p, dt, ground_at, body, floor) end
     spec.pose = spec.pose or pose
     -- The dials show all its line says.
     if not spec.hud then
