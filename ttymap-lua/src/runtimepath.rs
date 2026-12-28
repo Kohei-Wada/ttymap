@@ -204,7 +204,10 @@ mod tests {
             .parent()
             .expect("ttymap-lua crate must have a parent (workspace root)")
             .join("runtime");
-        assert_eq!(workspace_layer(), cfg!(debug_assertions).then_some(workspace));
+        assert_eq!(
+            workspace_layer(),
+            cfg!(debug_assertions).then_some(workspace)
+        );
     }
 
     #[test]
