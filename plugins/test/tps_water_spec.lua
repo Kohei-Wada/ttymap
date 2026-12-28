@@ -117,6 +117,36 @@ describe("over water", function()
         end
     end)
 
+    it("over_water keeps a shape's lowest point, as it is posed, a gap over the water", function()
+        stub.prelude()
+        local gap = flight.WATER_GAP
+        -- A keel 2 m down, a nose 10 m ahead and a wingtip 10 m right.
+        local floor = flight.over_water({ { { 0, 0, -2, 0, 10, 0 } }, { { 10, 0, 0, "x", 0, 0 } } })
+        near(floor(nil, 0), 2 + gap)
+        near(floor(10, 0, 0), 12 + gap)
+        near(floor(-5, 0), 2 + gap)
+        near(floor(0, -30), 5 + gap)
+        near(floor(0, 0, 30), 5 + gap)
+        near(flight.over_water({})(3, 20, 40), 3 + gap)
+    end)
+
+    it("a plane flies as low as over_water lets its own shape", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        view.elevation = function() return 0 end
+        view.water = function() return true end
+        local a = require("plugin.tps.aircraft.fighter")
+        local floor = flight.over_water({ a.shape, a.faces or {} })
+        local p = a.start({ lon = 139.8, lat = 35.5, heading = 0, ground = 0, alt = 30 })
+        for i = 1, 200 do
+            flight.press(p, "climb", -1)
+            if i > 100 then flight.press(p, "turn", 1) end
+            a.step(p, 0.1, function() return 0 end)
+        end
+        near(p.alt, floor(0, p.pitch, p.bank), 0.05)
+    end)
+
     it("from the water onto land it climbs to its floor there without a jump", function()
         stub.prelude()
         stub.plugin()

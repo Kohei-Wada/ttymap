@@ -163,3 +163,19 @@ tps.on_change(function(f)
     if not f then shadow:set({}) end
 end)
 ```
+
+## Over water
+
+Something drawn beside the aircraft keeps a plane's height over
+[water](flight.md#things-to-know) with
+`require("plugin.tps.plane").over_water(lists)`. `lists` holds its
+`segments` and `faces`, as `ttymap.map.add_model` takes them. It returns
+`floor(ground, pitch, roll)`: the least metres above the sea for the
+model's origin, posed `pitch` and `roll` degrees, over water `ground`
+metres above the sea (the sea where `ground` is nil or under it).
+
+```lua
+local floor = require("plugin.tps.plane").over_water({ shape.segments, shape.faces })
+local lift = floor(ttymap.world.elevation(lon, lat), pose.pitch, pose.roll)
+if ttymap.world.water(lon, lat) then pose.alt = math.max(pose.alt, lift) end
+```
