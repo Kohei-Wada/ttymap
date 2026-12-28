@@ -107,6 +107,9 @@ pub enum UserCommand {
     /// runaway engine has leaked (e.g. abandoned earcut workers,
     /// #305) since killing the process frees all its threads.
     RestartEngine,
+    /// Quit and start ttymap again with the same arguments, at the same
+    /// view: loads changed plugins and a new binary. Unix only.
+    RestartTtymap,
 }
 
 impl UserCommand {
@@ -119,6 +122,7 @@ impl UserCommand {
             "quit" => Some(UserCommand::Quit),
             "toggle_windows" => Some(UserCommand::ToggleWindows),
             "restart_engine" => Some(UserCommand::RestartEngine),
+            "restart_ttymap" => Some(UserCommand::RestartTtymap),
             _ => MapAction::from_config_name(name).map(UserCommand::Map),
         }
     }
@@ -130,6 +134,7 @@ impl UserCommand {
             UserCommand::Quit => Some("quit"),
             UserCommand::ToggleWindows => Some("toggle_windows"),
             UserCommand::RestartEngine => Some("restart_engine"),
+            UserCommand::RestartTtymap => Some("restart_ttymap"),
             UserCommand::Map(a) => Some(a.config_name()),
             _ => None,
         }
@@ -146,6 +151,9 @@ impl UserCommand {
         out.push((UserCommand::Quit, "Quit"));
         out.push((UserCommand::ToggleWindows, "Toggle windows"));
         out.push((UserCommand::RestartEngine, "Restart engine"));
+        if cfg!(unix) {
+            out.push((UserCommand::RestartTtymap, "Restart ttymap"));
+        }
         out
     }
 }

@@ -539,6 +539,13 @@ impl MapState {
         self.orbit.steering()
     }
 
+    /// Where an easing heading and pitch come to rest: the heading, and
+    /// the 3D view unless 3D is off or on its way out.
+    pub fn resting(&self) -> (f64, Option<View3d>) {
+        let target = self.orbit.target();
+        (target.heading, self.mode_3d().then_some(target))
+    }
+
     /// Whether the camera is still moving toward its target: easing
     /// its heading or pitch, or flying.
     pub fn easing(&self) -> bool {

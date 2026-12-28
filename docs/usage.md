@@ -26,7 +26,7 @@ Map keys, rebound by action name in `init.lua` ([Keys](configuration.md#keys)):
 | `b` / `w` | `pan_left_fast` / `pan_right_fast` | Pan ten steps left / right |
 | `C-u` / `C-d` | `pan_up_half` / `pan_down_half` | Pan half a screen up / down |
 | `a` `+` / `z` `-` | `zoom_in` / `zoom_out` | Zoom in / out |
-| `gg` | `zoom_to_world` | Zoom out to the whole world (the action has no key of its own; `gg` always works) |
+| `gg` | `zoom_to_world` | Zoom out to the whole world (the action has no key; `gg` always works) |
 | `0` | `reset_position` | Back to the start position |
 | `3` | `toggle_3d` | Enter or leave the [3D view](3d-view.md) |
 | `<` / `>` | `rotate_left` / `rotate_right` | Turn the map, flat or 3D |
@@ -34,11 +34,12 @@ Map keys, rebound by action name in `init.lua` ([Keys](configuration.md#keys)):
 | `(` / `)` | `pitch_up` / `pitch_down` | Tilt the 3D camera toward the horizon / toward straight down |
 | `\` | `toggle_windows` | Hide or show the windows |
 | `q` | `quit` | Quit |
-| | `restart_engine` | Restart the map engine (also in the `:` palette) |
+| | `restart_engine` | Restart the map engine (`:` palette too) |
+| | `restart_ttymap` | Start ttymap again, same arguments and view, to load changed plugins, `init.lua` or binary (`:` palette too; not on Windows, `--headless`, `--record`) |
 | mouse drag / scroll | | Pan / zoom |
 | right drag or Ctrl + left drag | | Turn the map; in 3D also tilt it |
 
-Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
+Keys of the [bundled plugins](plugins.md), rebound by id the same way:
 
 | Keys | Id | What it does |
 | --- | --- | --- |
@@ -55,11 +56,11 @@ Keys of the [bundled plugins](plugins.md), rebound by their id the same way:
 
 ## Headless snapshot
 
-`ttymap snap` writes one frame as ANSI text, flat or 3D, without a
-terminal: [Scripting](scripting.md#headless-snapshot).
-`ttymap --record` and `ttymap replay` make a film of a session:
+`ttymap snap` writes one frame as ANSI text:
+[Scripting](scripting.md#headless-snapshot).
+`ttymap --record` and `ttymap replay` film a session:
 [Record and replay](scripting.md#record-and-replay).
-`ttymap --headless` runs the app without a terminal, driven by `ttymap ctl`:
+`ttymap --headless` runs without a terminal, for `ttymap ctl`:
 [Headless](scripting.md#headless).
 
 ## Outside services
@@ -90,7 +91,7 @@ Until a tile comes, the nearest coarser one in memory is drawn in its place, sca
 
 ## Proxy
 
-All of ttymap's HTTP honors the standard proxy variables. Lowercase
+ttymap's HTTP honors the standard proxy variables. Lowercase
 names work too; the uppercase one wins when both are set.
 
 ```bash
@@ -112,5 +113,5 @@ If the proxy is down, requests fail; none goes direct. [Plugins from git](plugin
 ## External control (Unix only, opt-in)
 
 `ttymap --listen` lets a script or an AI agent drive the map with
-`ttymap ctl` and read back what is on screen:
+`ttymap ctl` and read the screen:
 [The control socket](scripting.md#the-control-socket).

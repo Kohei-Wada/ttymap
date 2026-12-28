@@ -50,3 +50,6 @@ pub mod record;
 
 /// `ttymap replay`: a recording's frames as PNGs or a video.
 pub mod replay;
+
+/// Restart ttymap: the view handed to the next start, and the `exec`.
+pub mod restart;

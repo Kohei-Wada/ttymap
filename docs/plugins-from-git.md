@@ -136,7 +136,7 @@ nothing else is fetched or changed without one of these palette (`:`) commands:
 | **Restore plugins** | make every declared plugin match the lockfile |
 | **Update plugins** | look every `version` up again and rewrite the lockfile. A tag normally stays put; a branch moves |
 
-Code that is already loaded keeps running until you restart ttymap.
+Loaded code keeps running until **Restart ttymap** in the palette.
 
 **Plugins** opens a window with one row per source: ttymap itself, its
 fetched plugins (`ttymap extras`, and each that has its own repository),

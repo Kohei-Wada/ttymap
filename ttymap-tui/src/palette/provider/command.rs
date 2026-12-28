@@ -69,6 +69,8 @@ enum Kind {
     /// recycling the engine subprocess (reclaims a runaway engine's
     /// leaked CPU/memory; the view is preserved).
     RestartEngine,
+    /// "Restart ttymap" entry — runs [`UserCommand::RestartTtymap`].
+    RestartTtymap,
 }
 
 #[derive(Clone)]
@@ -123,6 +125,14 @@ impl CommandProvider {
             hint: String::new(),
             kind: Kind::RestartEngine,
         });
+
+        if cfg!(unix) {
+            all.push(Entry {
+                label: "Restart ttymap".to_string(),
+                hint: String::new(),
+                kind: Kind::RestartTtymap,
+            });
+        }
 
         all.sort_by_cached_key(|e| e.label.to_lowercase());
 
@@ -201,6 +211,7 @@ impl PaletteProvider for CommandProvider {
                 PaletteAction::SwitchProvider(Box::new(ThemeProvider::new(*current)))
             }
             Kind::RestartEngine => PaletteAction::Run(vec![UserCommand::RestartEngine]),
+            Kind::RestartTtymap => PaletteAction::Run(vec![UserCommand::RestartTtymap]),
         }
     }
 }
@@ -277,11 +288,16 @@ mod tests {
         let mut expected = got.clone();
         expected.sort_by_key(|l| l.to_lowercase());
         assert_eq!(got, expected);
-        assert_eq!(got.len(), MapAction::all_listed().len() + 4);
+        assert_eq!(
+            got.len(),
+            MapAction::all_listed().len() + 4 + usize::from(cfg!(unix))
+        );
         let pos = |l: &str| got.iter().position(|&g| g == l).unwrap();
         assert!(pos("bookmarks") < pos("Layers"));
         assert!(pos("Layers") < pos("North up"));
         assert!(pos("Pan up") < pos("Restart engine"));
+        #[cfg(unix)]
+        assert!(pos("Restart engine") < pos("Restart ttymap"));
         assert!(pos("Rotate right") < pos("Theme"));
     }
 
