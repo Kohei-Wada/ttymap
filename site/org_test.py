@@ -15,7 +15,7 @@ def repo(name, topics=("ttymap-plugin",), private=False, archived=False):
 class Pick(unittest.TestCase):
     def test_public_unarchived_with_topic_by_name(self):
         repos = [repo("ttymap-wiki"), repo("ttymap-cars"), repo("ttymap-hello", topics=()),
-                 repo("ttymap-weather", private=True), repo("ttymap-old", archived=True)]
+                 repo("ttymap-secret", private=True), repo("ttymap-old", archived=True)]
         self.assertEqual([r["name"] for r in org.pick(repos)], ["ttymap-cars", "ttymap-wiki"])
 
 
