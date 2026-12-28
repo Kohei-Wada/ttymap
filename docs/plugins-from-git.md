@@ -28,20 +28,13 @@ require("ttymap.pack").setup({
 })
 ```
 
-ttymap's own repository holds several plugins. To load only some, declare it:
-
-```lua
-require("ttymap.pack").setup({
-    { "Kohei-Wada/ttymap", plugins = { "tps" } },
-})
-```
-
-`plugins = {}` loads none of them and fetches nothing.
+ttymap's own repository holds `tps`. Declared with `plugins = {}`, it
+loads none and fetches nothing.
 `version` pins them to another tag, branch or commit, recorded in
 `pack-lock.json` like [any other plugin](#plugins-from-git-repositories);
 without it they follow ttymap and stay out of that file.
 
-Here `opts` is keyed by plugin name. Without `plugins`, all of them still load:
+Here `opts` is keyed by plugin name:
 
 ```lua
 require("ttymap.pack").setup({

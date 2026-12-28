@@ -96,7 +96,6 @@ fn a_hidden_window_is_shown_first_and_closed_next() {
         ("help", "Toggle help"),
         ("bookmark", "Toggle bookmarks"),
         ("plugins", "Plugins"),
-        ("satellite", "Toggle satellite"),
     ] {
         let plugin = format!("plugin.{plugin}");
         let press = format!("commands[{command:?}]()");

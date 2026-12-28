@@ -393,13 +393,13 @@ fn spec_rejects_bad_declarations() {
         r#"{ "o/r", plugins = {} }"#,
         r#"{ "o/r", main = 1 }"#,
         r#"{ "o/r", main = "a.b" }"#,
-        r#"{ "Kohei-Wada/ttymap", main = "satellite" }"#,
+        r#"{ "Kohei-Wada/ttymap", main = "tps" }"#,
         r#"{ "Kohei-Wada/ttymap", plugins = "a" }"#,
         r#"{ "Kohei-Wada/ttymap", plugins = { 1 } }"#,
         r#"{ "o/r", config = "x" }"#,
         r#"{ "o/r", enabled = 0 }"#,
         r#"{ "o/r", opts = 1 }"#,
-        r#"{ "Kohei-Wada/ttymap", plugins = { "satellite" }, opts = { greeting = "hi" } }"#,
+        r#"{ "Kohei-Wada/ttymap", plugins = { "tps" }, opts = { greeting = "hi" } }"#,
         r#"{ "o/r", dir = 1 }"#,
         r#"{ "o/r", dir = "" }"#,
         r#"{ "o/r", dir = "/x", version = "v1" }"#,
@@ -483,13 +483,13 @@ fn spec_knows_the_ttymap_repository() {
         Some(false),
         Some(true),
         "ttymap plugins".into(),
-        2,
+        1,
     );
     for (entry, want) in [
-        (r#""Kohei-Wada/ttymap""#, following("plugins", 2)),
+        (r#""Kohei-Wada/ttymap""#, following("plugins", 1)),
         (
             r#""https://github.com/Kohei-Wada/ttymap.git""#,
-            following("plugins", 2),
+            following("plugins", 1),
         ),
         (r#"{ "Kohei-Wada/ttymap", version = "v9" }"#, pinned),
         (
@@ -497,7 +497,7 @@ fn spec_knows_the_ttymap_repository() {
             following("plugins", 0),
         ),
         (
-            r#"{ "Kohei-Wada/ttymap", root = "x", plugins = { "satellite" } }"#,
+            r#"{ "Kohei-Wada/ttymap", root = "x", plugins = { "tps" } }"#,
             following("x", 1),
         ),
     ] {
@@ -511,10 +511,7 @@ fn spec_keys_opts_by_name_where_the_repository_has_several_plugins() {
     for (entry, keyed) in [
         (r#"{ "o/r" }"#, false),
         (r#"{ "o/r", opts = { b = 1 } }"#, false),
-        (
-            r#"{ "Kohei-Wada/ttymap", plugins = { "satellite" } }"#,
-            true,
-        ),
+        (r#"{ "Kohei-Wada/ttymap", plugins = { "tps" } }"#, true),
     ] {
         let got: bool = vm.eval(&format!(
             r#"return assert(require("ttymap.pack.spec").parse({entry})).keyed"#
@@ -543,7 +540,7 @@ fn spec_copies_the_default_plugin_list() {
         return #require("ttymap.pack.defaults")[1].plugins
         "#,
     );
-    assert_eq!(names, 2);
+    assert_eq!(names, 1);
 }
 
 #[test]
@@ -1173,10 +1170,7 @@ fn opts_for_an_unknown_plugin_name_the_known_ones() {
     let (_, err): (mlua::Value, String) = vm.eval(
         r#"return require("ttymap.pack.spec").parse({ "Kohei-Wada/ttymap", opts = { three = {} } })"#,
     );
-    assert_eq!(
-        err,
-        "opts: no plugin three here; the plugins: satellite, tps"
-    );
+    assert_eq!(err, "opts: no plugin three here; the plugins: tps");
 }
 
 #[test]

@@ -310,9 +310,6 @@ mod require_tests;
 mod retry_tests;
 
 #[cfg(test)]
-mod satellite_tests;
-
-#[cfg(test)]
 mod search_tests;
 
 #[cfg(test)]
@@ -373,7 +370,7 @@ mod tests {
         let (_, config, keymap) = build_with(
             r#"
             assert(package.loaded["plugin.bookmark"], "shipped plugins come first")
-            assert(package.loaded["plugin.satellite"], "packages come first")
+            assert(package.loaded["plugin.tps"], "packages come first")
             ttymap.opt.map.zoom = 7
             ttymap.keymap.set("quit", { "Q" })
             "#,
@@ -539,10 +536,8 @@ mod tests {
             .collect();
 
         // Toggles + spawns: each leaves a palette entry whose label
-        // contains the plugin's stem (lowercased). `satellite` is the
-        // single multi-sat tracker — ISS / Hubble live as in-panel
-        // entries inside it, not as separate palette toggles.
-        for stem in ["satellite", "here", "export", "help", "search", "find"] {
+        // contains the plugin's stem (lowercased).
+        for stem in ["here", "export", "help", "search", "find"] {
             assert!(
                 palette.iter().any(|l| l.contains(stem)),
                 "expected `{stem}` palette entry, got {palette:?}",
