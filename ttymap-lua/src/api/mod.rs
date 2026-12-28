@@ -72,9 +72,9 @@
 //! ttymap.sgp4.propagate(h[, t]) -> table propagate a handle to unix time t
 //! ttymap.sgp4.propagate_batch(hs[, t])   batch propagate (Starlink-scale)
 //! ttymap.tile.attribution() -> string?   active tile provider's attribution
-//! ttymap.world.elevation / roof / wall / place  the ground, buildings
-//!                                            and place names the latest
-//!                                            frame loaded
+//! ttymap.world.elevation / roof / wall / place  the ground, buildings,
+//!   / waterway                               waterways and place names
+//!                                            the latest frame loaded
 //! ttymap.keymap.list() -> list              every key: {id, keys, label, builtin}
 //! ttymap.version                            workspace version string (e.g. "0.2.0")
 //! ttymap.scripted() -> bool                 started with -c, --no-ui, --headless,

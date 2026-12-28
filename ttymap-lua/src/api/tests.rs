@@ -2325,3 +2325,28 @@ fn scripted_says_what_the_binary_set() {
     vm.handle().set_scripted(true);
     assert!(scripted());
 }
+
+#[test]
+fn a_waterway_is_nil_before_a_frame_and_a_bad_point_is_an_error() {
+    let Vm {
+        lua,
+        handles: _handles,
+        ..
+    } = Vm::install(mlua::Lua::new(), None);
+    let n: i64 = lua
+        .load("return select('#', ttymap.world.waterway(139.76, 35.68))")
+        .eval()
+        .unwrap();
+    let first: mlua::Value = lua
+        .load("return (ttymap.world.waterway(139.76, 35.68))")
+        .eval()
+        .unwrap();
+    assert_eq!((n, first), (3, mlua::Value::Nil));
+    for bad in [
+        "ttymap.world.waterway(0/0, 35.68)",
+        "ttymap.world.waterway(139.76, 91)",
+        "ttymap.world.waterway(139.76)",
+    ] {
+        assert!(lua.load(bad).exec().is_err(), "{bad}");
+    }
+}

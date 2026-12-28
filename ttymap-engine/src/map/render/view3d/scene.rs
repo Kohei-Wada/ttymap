@@ -8,6 +8,7 @@ use super::blocks::{Blocks, Slab};
 use super::bridges;
 use super::camera::Bounds;
 use super::deck::{Deck, RAMP, lerp, rise};
+use super::stream::Stream;
 use super::tunnel::Bore;
 use crate::geo;
 use crate::map::render::renderer::Renderer;
@@ -706,6 +707,9 @@ impl Scene {
         let mut surface = Vec::new();
         let mut edge = (0, 0);
         let mut way_extent = 4096;
+        // The waterways' lines, not cut out of the water areas, so the
+        // answers about them meet the areas' with no gap.
+        let mut streams = Vec::new();
         // Sorted, so the same tile always yields the same scene.
         let mut layers: Vec<_> = tile.layers.iter().collect();
         layers.sort_by_key(|(name, _)| name.as_str());
@@ -754,6 +758,14 @@ impl Scene {
                 match name.as_str() {
                     "transportation" | "waterway" if !polygon => {
                         let Some(what) = line(name, f) else { continue };
+                        // Too narrow for anything to float on.
+                        if name == "waterway" && !matches!(text(f, "class"), "ditch" | "drain") {
+                            let rings = scaled(f, scale).into_iter();
+                            streams.extend(rings.map(|line| Stream {
+                                line,
+                                width: what.width,
+                            }));
+                        }
                         if what.deck > 0.0 {
                             raised.push((s.ways.len(), f.points.clone()));
                         }
@@ -1016,7 +1028,9 @@ impl Scene {
                 }
             })
             .collect();
-        s.blocks = Arc::new(Blocks::new(&s.buildings, slabs, bores, building_extent));
+        s.blocks = Arc::new(
+            Blocks::new(&s.buildings, slabs, bores, building_extent).with_streams(streams),
+        );
         s.cells = Cells::new(&s.buildings);
         s
     }
@@ -1681,5 +1695,73 @@ mod tests {
             let mid = (p[0][0] + p[1][0]) / 2.0;
             assert!(!(lo..hi).contains(&mid), "{p:?}");
         }
+    }
+    #[test]
+    fn a_waterway_answers_as_drawn_and_into_its_area_with_no_gap() {
+        use crate::map::tile::decode::TileLayer;
+
+        let area = water_feature(
+            "water",
+            "lake",
+            &[
+                (2000, 1000),
+                (4000, 1000),
+                (4000, 3000),
+                (2000, 3000),
+                (2000, 1000),
+            ],
+        );
+        let river = water_feature("waterway", "river", &[(0, 2000), (3000, 2000)]);
+        let ditch = water_feature("waterway", "ditch", &[(0, 500), (4000, 500)]);
+        let mut culvert = water_feature("waterway", "stream", &[(0, 3500), (4000, 3500)]);
+        let mut props = (*culvert.properties).clone();
+        props.insert(Arc::from("brunnel"), PropertyValue::String("tunnel".into()));
+        culvert.properties = Arc::new(props);
+        let mut tile = DecodedTile::empty();
+        tile.layers.insert(
+            "water".to_string(),
+            TileLayer {
+                extent: 4096,
+                tree: rstar::RTree::bulk_load(vec![area]),
+            },
+        );
+        tile.layers.insert(
+            "waterway".to_string(),
+            TileLayer {
+                extent: 4096,
+                tree: rstar::RTree::bulk_load(vec![river, ditch, culvert]),
+            },
+        );
+        let m = 1000.0;
+        let scene = Scene::new(&tile, &renderer(), m);
+        // The ground falls 100 m eastward across the tile.
+        let ground = |p: [f32; 2]| 100.0 * (1.0 - p[0]);
+        let at = |x: f64, y: f64| scene.blocks.stream([x / 4096.0, y / 4096.0], m, ground);
+        let (width, surface, along) = at(1000.0, 2000.0).unwrap();
+        assert_eq!(
+            width,
+            line("waterway", &water_feature("waterway", "river", &[]))
+                .unwrap()
+                .width
+        );
+        assert!(
+            (surface - ground([1000.0 / 4096.0, 0.0])).abs() < 1e-3,
+            "{surface}"
+        );
+        assert_eq!(along, [1.0, 0.0]);
+        // Level across: 8 m off its middle, the middle's surface.
+        let off = at(1000.0, 2000.0 + 8.0 / m as f64 * 4096.0).unwrap().1;
+        assert!((off - surface).abs() < 1e-3, "{off} {surface}");
+        assert_eq!(
+            at(1000.0, 2000.0 + 12.0 / m as f64 * 4096.0),
+            None,
+            "past its bank"
+        );
+        // Its band is not drawn in the lake, but it answers there.
+        for x in [1990.0, 2000.0, 2010.0, 2500.0] {
+            assert!(at(x, 2000.0).is_some(), "{x}");
+        }
+        assert_eq!(at(1000.0, 500.0), None, "a ditch");
+        assert_eq!(at(1000.0, 3500.0), None, "a culvert");
     }
 }
