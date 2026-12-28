@@ -53,12 +53,40 @@ fn notification_borders_line_up() {
 }
 
 #[test]
-fn long_notification_is_cut_between_characters() {
-    let rows = notified(
-        r#"require("ttymap.toast").setup({ max_text_width = 10 })"#,
-        &["書写山円教寺"],
+fn long_notification_wraps_and_shows_its_end() {
+    let narrow = r#"require("ttymap.toast").setup({ max_text_width = 10 })"#;
+    let rows = notified(narrow, &["ttymap.opt.cache.memory_mb: got 256.5"]);
+    let popup: Vec<&str> = rows[3..9].iter().map(|r| r.trim()).collect();
+    assert_eq!(
+        popup,
+        [
+            "╭────────────╮",
+            "│ ttymap.opt │",
+            "│ .cache.mem │",
+            "│ ory_mb:    │",
+            "│ got 256.5  │",
+            "╰────────────╯",
+        ]
     );
-    assert!(rows[7].contains("│ 書写山... │"), "{:?}", rows[7]);
+    let rows = notified(narrow, &["書写山円教寺"]);
+    assert!(rows[6].contains("│ 書写山円教 │"), "{:?}", rows[6]);
+    assert!(rows[7].contains("│ 寺         │"), "{:?}", rows[7]);
+}
+
+#[test]
+fn long_notification_wraps_within_a_narrow_map() {
+    let rows = notified(NOTIFY, &["word ".repeat(20).trim()]);
+    let popup: Vec<&str> = rows
+        .iter()
+        .map(|r| r.trim())
+        .filter(|r| !r.is_empty())
+        .collect();
+    assert_eq!(
+        popup.first(),
+        Some(&format!("╭{}╮", "─".repeat(36)).as_str())
+    );
+    assert_eq!(popup.len(), 2 + 3, "{popup:?}");
+    assert_eq!(popup.iter().filter(|r| r.contains("word")).count(), 3);
 }
 
 #[test]
@@ -107,4 +135,37 @@ fn a_popup_goes_when_the_clock_passes_its_ttl() {
     };
     assert!(shown_at(3));
     assert!(!shown_at(5));
+}
+
+#[test]
+fn a_hidden_popup_waits_its_turn_to_be_shown() {
+    let vm = Vm::new();
+    vm.exec(r#"require("ttymap.toast").setup({ ttl_secs = 4 })"#);
+    let t0 = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    vm.ticks.set_now(t0);
+    for message in ["oldest", "b", "c", "d"] {
+        vm.bus.publish(Event::Notify {
+            message: message.to_string(),
+            level: Level::Info,
+        });
+    }
+    let screen_at = |secs: u64| {
+        vm.ticks.set_now(t0 + std::time::Duration::from_secs(secs));
+        let (mut buf, area, frame, theme) = fixture(40, 30);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
+        vm.ticks.dispatch(&mut api);
+        let front = api.into_front();
+        crate::map_api::draw_front(&front, &mut buf.grid, area, &theme);
+        buf.show();
+        (0..30)
+            .map(|y| (0..40).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<String>()
+    };
+    let first = screen_at(0);
+    assert!(first.contains("+1 more") && !first.contains("oldest"));
+    assert!(!screen_at(3).contains("oldest"));
+    let later = screen_at(5);
+    assert!(later.contains("│ oldest │") && !later.contains("│ d │"));
+    assert!(!screen_at(10).contains("oldest"));
 }

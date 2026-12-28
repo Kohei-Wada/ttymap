@@ -323,7 +323,7 @@ fn keys_to_vec(keys: mlua::Value) -> mlua::Result<Vec<String>> {
 
 /// Read every `ttymap.opt.*` leaf and merge it into a fresh `Config`
 /// seeded with `defaults`. Type errors on any field fall back to the
-/// seeded value; [`read_problems`] names a number that does. The
+/// seeded value; [`read_problems`] names an option in [`OPTIONS`] that does. The
 /// loader's recovery posture: ttymap doesn't crash because of a
 /// `ttymap.opt.cache.memory_tiles = "lots"` typo.
 pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
@@ -331,42 +331,12 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
     let opt: Table = ttymap.get("opt")?;
 
     let mut cfg = defaults.clone();
-    read_numbers(lua, &mut cfg);
+    read_options(lua, &mut cfg);
 
-    if let Ok(t) = opt.get::<Table>("render") {
-        if let Ok(v) = t.get::<String>("style") {
-            cfg.engine.render.style = v;
-        }
-        if let Ok(v) = t.get::<String>("language") {
-            cfg.engine.render.language = v;
-        }
-        if let Ok(v) = t.get::<bool>("terrain") {
-            cfg.engine.render.terrain = v;
-        }
-        if let Ok(v) = t.get::<bool>("blocks") {
-            cfg.engine.render.blocks = v;
-        }
-        if let Ok(v) = t.get::<bool>("stars") {
-            cfg.engine.render.stars = v;
-        }
-    }
-    if let Ok(t) = opt.get::<Table>("cache")
-        && let Ok(v) = t.get::<bool>("tiles")
+    if let Ok(t) = opt.get::<Table>("runtime")
+        && let Ok(v) = t.get::<Value>("engine_command")
     {
-        cfg.engine.cache.tiles = v;
-    }
-    if let Ok(t) = opt.get::<Table>("tile")
-        && let Ok(v) = t.get::<String>("source")
-    {
-        cfg.engine.tile.source = TileSource::from_name(&v);
-    }
-    if let Ok(t) = opt.get::<Table>("runtime") {
-        if let Ok(v) = t.get::<bool>("show_ui") {
-            cfg.runtime.show_ui = v;
-        }
-        if let Ok(v) = t.get::<Value>("engine_command") {
-            cfg.runtime.engine_command = read_engine_command(&v).ok().flatten();
-        }
+        cfg.runtime.engine_command = read_engine_command(&v).ok().flatten();
     }
 
     Ok(cfg)
@@ -374,7 +344,7 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
 
 /// Read what `ttymap.opt` says of colors and the sky into `render`, and
 /// what to tell the user about it, one line each: bad colors, a bad
-/// sky, a removed tile source and a number ttymap cannot use.
+/// sky, a removed tile source and an option of a type ttymap cannot use.
 pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String> {
     let auto = env_truecolor();
     let (colors, mut problems) = read_colors(lua, auto);
@@ -409,15 +379,16 @@ pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String>
     if let Ok(Err(problem)) = command.as_ref().map(read_engine_command) {
         problems.push(format!("ttymap.opt.runtime.engine_command: {problem}"));
     }
-    problems.extend(read_numbers(lua, &mut Config::default()));
+    problems.extend(read_options(lua, &mut Config::default()));
     problems.extend(read_windows(lua));
     problems
 }
 
-type SetNumber = fn(&Lua, Value, &mut Config) -> Result<(), String>;
+type SetOption = fn(&Lua, Value, &mut Config) -> Result<(), String>;
 
-/// Every number in `ttymap.opt`, read only through [`read_numbers`].
-const NUMBERS: &[(&str, &str, SetNumber)] = &[
+/// Every number, boolean and string in `ttymap.opt` but the sky, read
+/// only through [`read_options`].
+const OPTIONS: &[(&str, &str, SetOption)] = &[
     ("map", "lat", |l, v, c| {
         c.map.lat = number(l, v)?.or(c.map.lat);
         Ok(())
@@ -440,6 +411,34 @@ const NUMBERS: &[(&str, &str, SetNumber)] = &[
     }),
     ("render", "cell_aspect", |l, v, c| {
         c.map.cell_aspect = number(l, v)?;
+        Ok(())
+    }),
+    ("render", "style", |_, v, c| {
+        if let Some(style) = string(v)? {
+            c.engine.render.style = style;
+        }
+        Ok(())
+    }),
+    ("render", "language", |_, v, c| {
+        if let Some(language) = string(v)? {
+            c.engine.render.language = language;
+        }
+        Ok(())
+    }),
+    ("render", "terrain", |_, v, c| {
+        c.engine.render.terrain = boolean(v)?.unwrap_or(c.engine.render.terrain);
+        Ok(())
+    }),
+    ("render", "blocks", |_, v, c| {
+        c.engine.render.blocks = boolean(v)?.unwrap_or(c.engine.render.blocks);
+        Ok(())
+    }),
+    ("render", "stars", |_, v, c| {
+        c.engine.render.stars = boolean(v)?.unwrap_or(c.engine.render.stars);
+        Ok(())
+    }),
+    ("cache", "tiles", |_, v, c| {
+        c.engine.cache.tiles = boolean(v)?.unwrap_or(c.engine.cache.tiles);
         Ok(())
     }),
     ("cache", "memory_tiles", |l, v, c| {
@@ -472,11 +471,21 @@ const NUMBERS: &[(&str, &str, SetNumber)] = &[
         runtime.window_width = number(l, v)?.unwrap_or(runtime.window_width);
         Ok(())
     }),
+    ("runtime", "show_ui", |_, v, c| {
+        c.runtime.show_ui = boolean(v)?.unwrap_or(c.runtime.show_ui);
+        Ok(())
+    }),
+    ("tile", "source", |_, v, c| {
+        if let Some(name) = string(v)? {
+            c.engine.tile.source = TileSource::from_name(&name);
+        }
+        Ok(())
+    }),
 ];
 
-/// Set each number in [`NUMBERS`] that ttymap can use into `cfg`, and
+/// Set each option in [`OPTIONS`] that ttymap can use into `cfg`, and
 /// name each one set that it cannot; that one keeps its value in `cfg`.
-fn read_numbers(lua: &Lua, cfg: &mut Config) -> Vec<String> {
+fn read_options(lua: &Lua, cfg: &mut Config) -> Vec<String> {
     let opt = lua
         .globals()
         .get::<Table>("ttymap")
@@ -484,7 +493,7 @@ fn read_numbers(lua: &Lua, cfg: &mut Config) -> Vec<String> {
     let Ok(opt) = opt else {
         return Vec::new();
     };
-    NUMBERS
+    OPTIONS
         .iter()
         .filter_map(|(table, key, set)| {
             let t = opt.get::<Table>(*table).ok()?;
@@ -524,6 +533,24 @@ fn number<T: Number>(lua: &Lua, value: Value) -> Result<Option<T>, String> {
     lua.unpack(value.clone())
         .map(Some)
         .map_err(|_| format!("expected {}, got {}", T::WHAT, show(&value)))
+}
+
+/// `None` for nil.
+fn boolean(value: Value) -> Result<Option<bool>, String> {
+    match value {
+        Value::Nil => Ok(None),
+        Value::Boolean(b) => Ok(Some(b)),
+        other => Err(format!("expected true or false, got {}", show(&other))),
+    }
+}
+
+/// `None` for nil.
+fn string(value: Value) -> Result<Option<String>, String> {
+    match value {
+        Value::Nil => Ok(None),
+        Value::String(s) => Ok(Some(s.to_string_lossy())),
+        other => Err(format!("expected a string, got {}", show(&other))),
+    }
 }
 
 /// `ttymap.opt.runtime.engine_command`: nil, or a list of one or more
@@ -959,6 +986,135 @@ mod tests {
         let (_, problems) =
             read_opt_problems("ttymap.opt.map.lat = nil; ttymap.opt.map.zoom = nil");
         assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn a_boolean_or_string_of_another_type_is_named_and_the_default_kept() {
+        let d = Config::default();
+        for (source, problem) in [
+            (
+                r#"ttymap.opt.render.terrain = "no""#,
+                r#"ttymap.opt.render.terrain: expected true or false, got "no""#,
+            ),
+            (
+                "ttymap.opt.render.blocks = 0",
+                "ttymap.opt.render.blocks: expected true or false, got 0",
+            ),
+            (
+                "ttymap.opt.render.stars = {}",
+                "ttymap.opt.render.stars: expected true or false, got table",
+            ),
+            (
+                r#"ttymap.opt.cache.tiles = "false""#,
+                r#"ttymap.opt.cache.tiles: expected true or false, got "false""#,
+            ),
+            (
+                "ttymap.opt.runtime.show_ui = 1",
+                "ttymap.opt.runtime.show_ui: expected true or false, got 1",
+            ),
+            (
+                "ttymap.opt.render.style = 5",
+                "ttymap.opt.render.style: expected a string, got 5",
+            ),
+            (
+                "ttymap.opt.render.language = true",
+                "ttymap.opt.render.language: expected a string, got true",
+            ),
+            (
+                "ttymap.opt.tile.source = 1",
+                "ttymap.opt.tile.source: expected a string, got 1",
+            ),
+        ] {
+            let (cfg, _) = run(source);
+            let r = &cfg.engine.render;
+            assert_eq!(
+                (
+                    r.terrain,
+                    r.blocks,
+                    r.stars,
+                    r.style.as_str(),
+                    r.language.as_str()
+                ),
+                (
+                    d.engine.render.terrain,
+                    d.engine.render.blocks,
+                    d.engine.render.stars,
+                    d.engine.render.style.as_str(),
+                    d.engine.render.language.as_str()
+                ),
+                "{source}"
+            );
+            assert_eq!(
+                (cfg.engine.cache.tiles, cfg.runtime.show_ui),
+                (d.engine.cache.tiles, d.runtime.show_ui),
+                "{source}"
+            );
+            assert_eq!(cfg.engine.tile.source, d.engine.tile.source, "{source}");
+            let (_, problems) = read_opt_problems(source);
+            assert_eq!(problems, [problem], "{source}");
+        }
+    }
+
+    #[test]
+    fn a_boolean_or_string_set_to_nil_keeps_the_default_and_says_nothing() {
+        let source = "
+            ttymap.opt.render.terrain = nil; ttymap.opt.render.blocks = nil
+            ttymap.opt.render.stars = nil; ttymap.opt.cache.tiles = nil
+            ttymap.opt.runtime.show_ui = nil; ttymap.opt.render.style = nil
+            ttymap.opt.render.language = nil; ttymap.opt.tile.source = nil
+        ";
+        let (cfg, _) = run(source);
+        let d = Config::default();
+        assert_eq!(cfg.engine.render.terrain, d.engine.render.terrain);
+        assert_eq!(cfg.engine.render.blocks, d.engine.render.blocks);
+        assert_eq!(cfg.engine.render.stars, d.engine.render.stars);
+        assert_eq!(cfg.engine.cache.tiles, d.engine.cache.tiles);
+        assert_eq!(cfg.runtime.show_ui, d.runtime.show_ui);
+        assert_eq!(cfg.engine.render.style, d.engine.render.style);
+        assert_eq!(cfg.engine.render.language, d.engine.render.language);
+        assert_eq!(cfg.engine.tile.source, d.engine.tile.source);
+        let (_, problems) = read_opt_problems(source);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn documented_booleans_and_strings_say_nothing() {
+        let source = r#"
+            ttymap.opt.render.terrain = false; ttymap.opt.render.blocks = false
+            ttymap.opt.render.stars = false; ttymap.opt.cache.tiles = false
+            ttymap.opt.runtime.show_ui = false; ttymap.opt.render.style = "bright"
+            ttymap.opt.render.language = "ja"; ttymap.opt.tile.source = "openfreemap"
+            ttymap.opt.render.sky = "evening"; ttymap.opt.render.truecolor = false
+        "#;
+        let (cfg, _) = run(source);
+        let r = &cfg.engine.render;
+        assert!(!r.terrain && !r.blocks && !r.stars);
+        assert!(!cfg.engine.cache.tiles && !cfg.runtime.show_ui);
+        assert_eq!((r.style.as_str(), r.language.as_str()), ("bright", "ja"));
+        let (_, problems) = read_opt_problems(source);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn every_option_seeded_in_opt_is_read_from_a_list_or_on_its_own() {
+        let lua = Lua::new();
+        let mut d = Config::default();
+        d.map.lat = Some(0.0);
+        d.map.lon = Some(0.0);
+        d.map.zoom = Some(1.0);
+        d.runtime.engine_command = Some(vec!["x".into()]);
+        let opt = build_opt_table(&lua, &d).expect("opt");
+        let on_their_own = ["render.sky", "runtime.engine_command"];
+        for (table, t) in opt.pairs::<String, Table>().flatten() {
+            for (key, _) in t.pairs::<String, Value>().flatten() {
+                let name = format!("{table}.{key}");
+                assert!(
+                    OPTIONS.iter().any(|(t, k, _)| format!("{t}.{k}") == name)
+                        || on_their_own.contains(&name.as_str()),
+                    "ttymap.opt.{name} is in no list"
+                );
+            }
+        }
     }
 
     #[test]

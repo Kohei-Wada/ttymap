@@ -10,7 +10,8 @@
 -- buffers entries with their post time, and paints bottom-right as one
 -- bordered popup per message for `ttl_secs` after arrival, also before the
 -- first map frame. Newest at the bottom; a blank row between popups
--- separates them visually. At most three show; "+N more" counts the rest.
+-- separates them visually. At most three show; "+N more" counts the rest,
+-- whose time starts when they show.
 --
 -- All popups render in `body` regardless of `level` — severity
 -- gets conveyed by the message text (plugin authors free to prefix
@@ -29,7 +30,8 @@ local M = {}
 -- nothing.
 local function now_s() return math.floor(ttymap.now()) end
 
-local dwidth = require("ttymap.fmt").width
+local fmt = require("ttymap.fmt")
+local dwidth = fmt.width
 
 local started = false
 
@@ -46,10 +48,9 @@ local MAX_SHOWN = 3
 --                                          is fine).
 --   ring_cap       (number, default 32) — max in-flight entries;
 --                                          excess head-evicts.
---   max_text_width (number, default 60) — display-width clamp on
---                                          the message text so the
---                                          popup can't dominate the
---                                          map.
+--   max_text_width (number, default 60) — columns of text in a
+--                                          popup; a longer message
+--                                          wraps onto more rows.
 function M.setup(opts)
     if started then
         ttymap.log.warn("ttymap.notify: setup() called twice; ignoring second call")
@@ -62,19 +63,11 @@ function M.setup(opts)
     local ring_cap = opts.ring_cap or 32
     local max_text_width = opts.max_text_width or 60
 
-    -- One line, at most `max_text_width` columns.
-    local function clip(s)
-        s = s:gsub("%c", " ")
-        if dwidth(s) <= max_text_width then return s end
-        local _, fits = dwidth(s, max_text_width - 3)
-        return s:sub(1, fits) .. "..."
-    end
-
     local entries = {}
 
     ttymap.on_event("notify", function(e)
         table.insert(entries, {
-            message = clip(e.message),
+            message = e.message:gsub("%c", " "),
             level = e.level,
             posted_at = now_s(),
         })
@@ -84,10 +77,13 @@ function M.setup(opts)
     ttymap.on_tick(function(frame)
         if #entries == 0 then return end
 
-        -- Prune expired entries from the head.
+        -- A hidden entry's time starts when it shows.
         local now = now_s()
-        while #entries > 0 and now - entries[1].posted_at >= ttl_secs do
-            table.remove(entries, 1)
+        for i = #entries, 1, -1 do
+            if now - entries[i].posted_at >= ttl_secs then table.remove(entries, i) end
+        end
+        for i = 1, #entries - MAX_SHOWN do
+            entries[i].posted_at = now
         end
         if #entries == 0 then return end
 
@@ -96,17 +92,25 @@ function M.setup(opts)
         -- nine rows stay free for the scale bar, the compass and a gap.
         local row = 9
         local front = { front = true }
+        local cols = math.max(1, math.min(max_text_width, frame:area_width() - 4))
         for i = #entries, 1, -1 do
             if #entries - i == MAX_SHOWN then
                 frame:text_anchored("bottom-right", row, "+" .. i .. " more", "body", front)
                 break
             end
-            local inner = " " .. entries[i].message .. " "
-            local border = string.rep("─", (dwidth(inner)))
-            frame:text_anchored("bottom-right", row + 2, "╭" .. border .. "╮", "body", front)
-            frame:text_anchored("bottom-right", row + 1, "│" .. inner .. "│", "body", front)
+            local lines, inner = fmt.wrap(entries[i].message, cols), 0
+            for _, l in ipairs(lines) do
+                inner = math.max(inner, (dwidth(l)))
+            end
+            local border = string.rep("─", inner + 2)
             frame:text_anchored("bottom-right", row, "╰" .. border .. "╯", "body", front)
-            row = row + 4
+            for j = #lines, 1, -1 do
+                row = row + 1
+                local pad = string.rep(" ", inner - dwidth(lines[j]))
+                frame:text_anchored("bottom-right", row, "│ " .. lines[j] .. pad .. " │", "body", front)
+            end
+            frame:text_anchored("bottom-right", row + 1, "╭" .. border .. "╮", "body", front)
+            row = row + 3
         end
     end, { before_map = true })
 
