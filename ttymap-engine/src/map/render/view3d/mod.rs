@@ -35,13 +35,14 @@ mod seam_tests;
 mod sky;
 mod stands;
 mod store;
+mod stream;
 pub use self::sky::SkyLook;
 mod terrain;
 mod trees;
 mod tunnel;
 mod walls;
 mod world;
-pub use self::world::{Wall, World};
+pub use self::world::{Wall, Waterway, World};
 
 use crate::theme::Color;
 use std::collections::HashMap;

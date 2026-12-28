@@ -1,7 +1,7 @@
 # Asking about the world
 
 `ttymap.world` answers from the ground, buildings, bridge decks, tunnels,
-water and place names the latest frame loaded, at any time: in a tick, a key, a timer or a
+water, waterways and place names the latest frame loaded, at any time: in a tick, a key, a timer or a
 [control socket](plugin-host.md#the-control-socket) handler. Part of
 [Writing plugins](plugin-api.md).
 
@@ -11,6 +11,7 @@ local top = ttymap.world.roof(lon, lat)     -- metres above sea, false, or nil
 local on = ttymap.world.deck(lon, lat, alt) -- metres above sea, false, or nil
 local floor = ttymap.world.tunnel(lon, lat, alt) -- metres above sea, false, or nil
 local wet = ttymap.world.water(lon, lat)     -- true, false, or nil
+local width, surface, bearing = ttymap.world.waterway(lon, lat) -- or false, or nil
 local d, top, facing = ttymap.world.wall(lon, lat, alt, heading, distance, { width = 30 })
 local name = ttymap.world.place(lon, lat)   -- "Nishi-Shinjuku, Shinjuku", or nil
 ```
@@ -117,6 +118,25 @@ river drawn as an area. It reads the same tiles as `place`, the finest
 one the point falls on, in cells about 40 m across at street zooms and
 coarser on coarser tiles: true over water, false over land, nil where
 no tile is loaded.
+
+## Waterways
+
+A river, canal or stream mapped as a line is drawn in 3D as a band of
+water, as wide as its class is guessed: a river 20 m, a canal 12 m, a
+stream 4 m. A ditch, a drain and a waterway in a culvert count as none.
+
+`waterway` answers for that band, exactly, not in cells: its width in
+metres, the metres above sea of its surface at the point, and the
+bearing its line runs, downstream as mapped.
+
+The band lies level across with its middle line and follows the ground
+under it down a valley. Where a line runs into a water area, the band is
+not drawn, but `waterway` still answers along all of the line, so the
+two answers meet with no gap.
+
+It returns `false` where no band covers the point, nil where the frame
+has no buildings, as `roof`. Where bands meet, it answers for the one
+whose middle line is nearest.
 
 ## The place's name
 

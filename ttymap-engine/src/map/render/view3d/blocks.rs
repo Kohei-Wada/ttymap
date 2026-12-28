@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::deck::{Deck, Laid, band, mitres};
 use super::scene::Building;
+use super::stream::{Afloat, Stream};
 use super::tunnel::Bore;
 
 /// Cells across a tile in the index.
@@ -61,11 +62,16 @@ pub struct Blocks {
     buildings: Vec<(u32, f32)>,
     slabs: Vec<Slab>,
     bores: Vec<Bore>,
+    #[serde(default)]
+    streams: Vec<Stream>,
     /// Stands for the content: equal blocks have equal ids.
     #[serde(skip)]
     id: u64,
     #[serde(skip)]
     index: OnceLock<Index>,
+    /// Each stream's line's box, once asked about.
+    #[serde(skip)]
+    stream_boxes: OnceLock<Vec<[f64; 4]>>,
 }
 
 impl Default for Blocks {
@@ -132,8 +138,10 @@ impl Blocks {
             buildings: Vec::with_capacity(buildings.len()),
             slabs,
             bores,
+            streams: Vec::new(),
             id: 0,
             index: OnceLock::new(),
+            stream_boxes: OnceLock::new(),
         };
         let e = extent as f32;
         for building in buildings {
@@ -148,6 +156,13 @@ impl Blocks {
         }
         b.id = b.hash();
         b
+    }
+
+    /// With the waterways a boat floats on, as drawn.
+    pub(super) fn with_streams(mut self, streams: Vec<Stream>) -> Self {
+        self.streams = streams;
+        self.id = self.hash();
+        self
     }
 
     /// Bytes the blocks hold, without the index a question builds.
@@ -170,6 +185,11 @@ impl Blocks {
                 .iter()
                 .map(|b| size_of::<Bore>() + b.line.capacity() * 8)
                 .sum::<usize>()
+            + self
+                .streams
+                .iter()
+                .map(|s| size_of::<Stream>() + s.line.capacity() * 8)
+                .sum::<usize>()
     }
 
     /// Its road tunnels.
@@ -183,6 +203,7 @@ impl Blocks {
         self.points.len()
             + lines
                 .chain(self.bores.iter().map(|b| b.line.len()))
+                .chain(self.streams.iter().map(|s| s.line.len()))
                 .sum::<usize>()
     }
 
@@ -210,6 +231,10 @@ impl Blocks {
             f.for_each(|v| v.to_bits().hash(&mut h));
             b.mouth.hash(&mut h);
             b.way.hash(&mut h);
+        }
+        for s in &self.streams {
+            let f = s.line.iter().flatten().chain([&s.width]);
+            f.for_each(|v| v.to_bits().hash(&mut h));
         }
         h.finish()
     }
@@ -482,6 +507,50 @@ impl Blocks {
             });
         }
         best
+    }
+
+    /// The band of its waterways over `p` (tile units) whose middle line
+    /// is nearest, `m` metres a tile unit: its width in metres, the
+    /// metres above sea of its surface, its ground read by `ground`, and
+    /// its line's way, a unit step (x east, y south).
+    pub(super) fn stream(
+        &self,
+        p: V,
+        m: f32,
+        ground: impl Fn([f32; 2]) -> f32,
+    ) -> Option<(f32, f32, V)> {
+        let boxes = self.stream_boxes.get_or_init(|| {
+            (self.streams.iter())
+                .map(|s| {
+                    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                    for p in &s.line {
+                        for k in 0..2 {
+                            lo[k] = lo[k].min(f64::from(p[k]));
+                            hi[k] = hi[k].max(f64::from(p[k]));
+                        }
+                    }
+                    [lo[0], lo[1], hi[0], hi[1]]
+                })
+                .collect()
+        });
+        let mut offs = Vec::new();
+        let mut best: Option<(&Stream, Afloat)> = None;
+        for (s, b) in self.streams.iter().zip(boxes) {
+            let reach = f64::from(s.width / m);
+            if p[0] < b[0] - reach
+                || p[0] > b[2] + reach
+                || p[1] < b[1] - reach
+                || p[1] > b[3] + reach
+            {
+                continue;
+            }
+            if let Some(a) = s.at(p, m, &mut offs)
+                && best.is_none_or(|(_, b)| a.off < b.off)
+            {
+                best = Some((s, a));
+            }
+        }
+        best.map(|(s, a)| (s.width, ground(a.level), a.along))
     }
 
     /// Whether a deck that joins deck `i` runs under `p` (tile units)

@@ -14,6 +14,20 @@ use crate::map::render::places::{Recent, SharedPlaces, place_at, water_at};
 /// stands 22 m off its line.
 const DECK_REACH: f64 = 40.0;
 
+/// Metres a waterway's band may reach past its tile: a river's kerb,
+/// mitred, stands 20 m off its line.
+const STREAM_REACH: f64 = 25.0;
+
+/// The band of water a waterway line is drawn as at a point: metres
+/// across, the metres above sea of its surface there, and the bearing in
+/// degrees its line runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Waterway {
+    pub width: f32,
+    pub surface: f32,
+    pub bearing: f64,
+}
+
 /// The first building in the way of a path: metres along it, its roof
 /// in metres above sea, and the bearing in degrees its wall faces.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -207,6 +221,35 @@ impl World {
         Some(bores.floor_at([t.x, t.y], alt))
     }
 
+    /// The band of the waterway drawn over `ll`, a river, canal or
+    /// stream as wide as drawn, along all of its line, a water area's
+    /// stretch too: `Some(None)` where none is, `None` where the frame
+    /// has no buildings, as [`World::deck`].
+    pub fn waterway(&self, ll: LonLat) -> Option<Option<Waterway>> {
+        let (relief, t, size) = self.tile(ll)?;
+        let (fx, fy) = (t.x.floor() as i32, t.y.floor() as i32);
+        relief.blocks(fx.rem_euclid(size), fy)?;
+        let m = geo::tile_meters(ll.lat, self.z);
+        let r = STREAM_REACH / m;
+        let tiles = |a: f64| (a - r).floor() as i32..=(a + r).floor() as i32;
+        // Its own tile's first: the ground under it is that tile's.
+        let mut near: Vec<(i32, i32)> = vec![(fx, fy)];
+        for ty in tiles(t.y).filter(|ty| (0..size).contains(ty)) {
+            near.extend(tiles(t.x).map(|tx| (tx, ty)).filter(|&k| k != (fx, fy)));
+        }
+        Some(near.into_iter().find_map(|(tx, ty)| {
+            let x = tx.rem_euclid(size);
+            let blocks = relief.blocks(x, ty)?;
+            let p = [t.x - f64::from(tx), t.y - f64::from(ty)];
+            let (width, surface, u) = blocks.stream(p, m as f32, |p| relief.footing(x, ty, p))?;
+            Some(Waterway {
+                width,
+                surface,
+                bearing: u[0].atan2(-u[1]).to_degrees().rem_euclid(360.0),
+            })
+        }))
+    }
+
     /// Whether `ll` is water on the tiles about the frame's center; see
     /// [`water_at`].
     pub fn water(&self, ll: LonLat) -> Option<bool> {
@@ -349,6 +392,71 @@ mod tests {
         assert!(
             (3.5..=4.0).contains(&d) && (facing - 180.0).abs() < 1.0,
             "{d} {facing}"
+        );
+    }
+    #[test]
+    fn a_waterway_answers_its_width_surface_and_bearing_with_no_step_between_tiles() {
+        use super::super::stream::Stream;
+
+        let z = 15;
+        let (a, b) = (
+            TileKey {
+                z,
+                x: 29100,
+                y: 12903,
+            },
+            TileKey {
+                z,
+                x: 29101,
+                y: 12903,
+            },
+        );
+        // North-east across the border of two tiles, each with its own
+        // stretch out into its buffer; the ground falls eastward.
+        let buffer = 64.0 / 4096.0;
+        let mut relief = Relief::new(100, 100, 1.0, 5.0);
+        for (key, line, east) in [
+            (
+                &a,
+                vec![[0.5, 0.75], [1.0 + buffer, 0.5 - buffer / 2.0]],
+                0.0,
+            ),
+            (&b, vec![[-buffer, 0.5 + buffer / 2.0], [0.5, 0.25]], 1.0),
+        ] {
+            let stream = Stream { line, width: 20.0 };
+            let blocks = Blocks::new(&[], Vec::new(), Vec::new(), 4096).with_streams(vec![stream]);
+            relief.add_blocks(key, &Arc::new(blocks));
+            let fall = move |[x, _]: [f32; 2]| 200.0 - 50.0 * (x + east);
+            relief.add(key, &Arc::new(Grid::from_fn(fall)));
+        }
+        let world = World::ground(z, Arc::new(relief));
+        let ll = |x: f64, y: f64| geo::tile2ll(f64::from(a.x) + x, f64::from(a.y) + y, z);
+        let w = world.waterway(ll(0.75, 0.625)).unwrap().unwrap();
+        assert_eq!(w.width, 20.0);
+        assert!((w.surface - 162.5).abs() < 0.1, "{w:?}");
+        // Two east for one north, in Mercator's square tiles.
+        assert!((w.bearing - 63.43).abs() < 0.01, "{w:?}");
+        let mut last = None;
+        for i in 0..=40 {
+            let x = 0.95 + 0.1 * f64::from(i) / 40.0;
+            let y = 0.5 - (x - 1.0) / 2.0;
+            let w = world.waterway(ll(x, y)).unwrap().unwrap();
+            if let Some(l) = last {
+                let step: f32 = w.surface - l;
+                assert!(step.abs() < 0.2, "{x}: {} after {l}", w.surface);
+            }
+            last = Some(w.surface);
+        }
+        assert_eq!(world.waterway(ll(0.75, 0.2)), Some(None), "beside it");
+        assert_eq!(
+            world.waterway(ll(0.5, 1.5)),
+            None,
+            "the tile south is not loaded"
+        );
+        assert_eq!(
+            World::default().waterway(ll(0.75, 0.625)),
+            None,
+            "before a frame"
         );
     }
 }

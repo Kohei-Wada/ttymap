@@ -500,7 +500,7 @@ ttymap.tile = {}
 ---@return string?
 function ttymap.tile.attribution() end
 
---- What the latest frame loaded: its terrain, buildings, bridge decks, tunnels, water and place names.
+--- What the latest frame loaded: its terrain, buildings, bridge decks, tunnels, water, waterways and place names.
 ---@class ttymap.world
 ttymap.world = {}
 ---@param lon number
@@ -525,6 +525,12 @@ function ttymap.world.tunnel(lon, lat, alt) end
 ---@param lat number
 ---@return boolean?
 function ttymap.world.water(lon, lat) end
+---@param lon number
+---@param lat number
+---@return number|false|nil width metres
+---@return number? surface metres above sea
+---@return number? bearing degrees
+function ttymap.world.waterway(lon, lat) end
 ---@param lon number
 ---@param lat number
 ---@param alt number metres above sea

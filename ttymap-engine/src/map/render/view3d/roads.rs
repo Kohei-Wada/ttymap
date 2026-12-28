@@ -12,6 +12,7 @@ use super::globe::SEA_DENS;
 use super::look::Colors;
 use super::record::{self, Edge, MOUTH, Out, Segment};
 use super::scene::{Scene, Shape, WAYS, Way};
+use super::stream::level;
 use super::terrain::{self, TileGround};
 use super::{Bands, Painter};
 use crate::theme::Color;
@@ -255,7 +256,10 @@ impl Kerbs {
 /// the corner, or for a water band under its middle from `a` to `b`.
 fn read_at(quad: Quad, centre: Option<([f32; 2], [f32; 2])>) -> Quad {
     match centre {
-        Some((a, b)) => [a, b, b, a],
+        Some((a, b)) => {
+            let (s, e) = (level(a, b, 0.0), level(a, b, 1.0));
+            [s, e, e, s]
+        }
         None => quad,
     }
 }
@@ -883,7 +887,7 @@ impl<O: Out> Painter<O> {
         }
         let at = |t: f32| {
             let [x, y] = place.ground(cam, lerp(p, q, t));
-            [x, y, lift.z_at(place, lerp(a, b, t), [x, y])]
+            [x, y, lift.z_at(place, level(a, b, t), [x, y])]
         };
         let mut stops = std::mem::take(&mut self.stops);
         terrain::grid_stops(a, b, lift.cells(), &mut stops);

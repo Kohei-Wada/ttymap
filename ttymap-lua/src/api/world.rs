@@ -1,4 +1,4 @@
-//! `ttymap.world` — the terrain, buildings, bridge decks, tunnels, water and place names
+//! `ttymap.world` — the terrain, buildings, bridge decks, tunnels, water, waterways and place names
 //! the latest frame loaded, asked at any time. The per-frame `frame:elevation`,
 //! `roof`, `wall` and `place` ask the same questions of their frame.
 
@@ -83,6 +83,22 @@ pub(crate) fn tunnel(world: &World, lon: f64, lat: f64, alt: f64) -> mlua::Resul
 /// `water(lon, lat) -> boolean | nil`.
 pub(crate) fn water(world: &World, lon: f64, lat: f64) -> mlua::Result<Option<bool>> {
     Ok(world.water(args::point("water", lon, lat)?))
+}
+
+/// `width, surface, bearing | false | nil`, as `waterway` answers.
+pub(crate) type WaterwayAnswer = (Value, Option<f64>, Option<f64>);
+
+/// `waterway(lon, lat) -> width, surface, bearing | false | nil`.
+pub(crate) fn waterway(world: &World, lon: f64, lat: f64) -> mlua::Result<WaterwayAnswer> {
+    Ok(match world.waterway(args::point("waterway", lon, lat)?) {
+        Some(Some(w)) => (
+            Value::Number(f64::from(w.width)),
+            Some(f64::from(w.surface)),
+            Some(w.bearing),
+        ),
+        Some(None) => (Value::Boolean(false), None, None),
+        None => (Value::Nil, None, None),
+    })
 }
 
 /// `wall(lon, lat, alt, heading, distance, {width}?) -> metres, top,
@@ -199,6 +215,9 @@ impl HostWorld {
         });
         methods.add_method("water", |_, this, (lon, lat): (f64, f64)| {
             water(&this.world(), lon, lat)
+        });
+        methods.add_method("waterway", |_, this, (lon, lat): (f64, f64)| {
+            waterway(&this.world(), lon, lat)
         });
         methods.add_method("wall", |_, this, a: WallArgs| wall(&this.world(), a));
         methods.add_method("place", |lua, this, (lon, lat): (f64, f64)| {
