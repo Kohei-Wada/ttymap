@@ -55,6 +55,9 @@ the build compiles the tile protobuf with `protox`, so no system
 fails on a dependency no crate uses, and checks the workspace against
 `Cargo.lock` with the Rust that `rust-version` in `Cargo.toml` names.
 
+Only a debug build finds the checkout's `runtime/`; run a release build
+from the checkout with `TTYMAP_RUNTIME=$PWD/runtime`.
+
 `nix develop -c make lua-lint` checks the Lua in `runtime/` and `plugins/`:
 its form (StyLua, `stylua runtime plugins` fixes it), luacheck and the types
 lua-language-server sees. CI and the pre-commit hook run it too.

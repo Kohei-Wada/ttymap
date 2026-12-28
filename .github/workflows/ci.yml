@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
     branches: [main]
 
@@ -63,6 +63,14 @@ jobs:
 
       - name: Test
         run: cargo nextest run --workspace --all-targets
+
+      # The test exists only without debug assertions, so it must be the one that ran.
+      - name: Runtime layers without debug assertions
+        shell: bash
+        run: |
+          cargo test -p ttymap-lua --lib --config 'profile.test.package.ttymap-lua.debug-assertions=false' \
+            a_release_build_has_no_workspace_layer | tee "$RUNNER_TEMP/release-layers.log"
+          grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/release-layers.log"
 
       # As a packager's `cargo test` runs them: a ttymap a test starts
       # must not find the terminal and wait for keys.
