@@ -1278,6 +1278,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lru"
+version = "0.19.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba"
+dependencies = [
+ "hashbrown 0.17.2",
+]
+
+[[package]]
 name = "lua-src"
 version = "551.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2077,7 +2086,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "itertools 0.14.0",
  "kasuari",
- "lru",
+ "lru 0.18.5",
  "palette",
  "serde",
  "strum",
@@ -2821,7 +2830,7 @@ dependencies = [
  "earcut",
  "flate2",
  "log",
- "lru",
+ "lru 0.19.2",
  "png",
  "postcard",
  "prost",
