@@ -6,6 +6,10 @@
 local M = {}
 
 M.lines = {
+    ["0.20.0"] = {
+        { "Drive a boat", "ttymap-boats: add it to ttymap.pack in init.lua" },
+        { "For plugin authors", "ttymap.held tells whether a key is held" },
+    },
     ["0.19.0"] = {
         { "Wind on the map", "ttymap-weather: add it to ttymap.pack in init.lua" },
         { "Restart ttymap", "In the : palette: loads updates, keeps the view" },
