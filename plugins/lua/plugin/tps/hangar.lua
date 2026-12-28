@@ -40,6 +40,7 @@ local OPTIONAL = {
     title = "string",
     exhaust = "table",
     level = "boolean",
+    flies = "boolean",
 }
 
 local function check(a)

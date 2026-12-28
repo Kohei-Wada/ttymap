@@ -71,6 +71,7 @@ dial of an aircraft with neither ends at 1,000 km/h. An aircraft that moves anot
 | `note(craft)` | Optional: with the dials, a line shown bottom left for a few seconds each time it changes, in place of `hud`, and a second line kept there; `plane.aircraft` and the drone's `aircraft` give one when they give `hud` |
 | `attitude` | Optional: false leaves out the attitude dial, for an aircraft whose pose neither banks nor pitches, as the drone |
 | `height` | Optional: false leaves out the height dial, for one that keeps to the ground; the other dials close up |
+| `flies` | Optional: false keeps it out of *Fly*, for one that keeps to the ground; `fly`, `aircraft_add`, the `default` [setting](flight.md#settings) and `f` after it was flown still take it |
 | `title` | Optional: the word before what is notified while it moves: its `hint`, its `name` when switched to, what `step` returns and what ends it. `"Flight"` if nil |
 | `hint` | Optional: notified when it starts |
 | `look(craft)` | Optional: the heading and pitch (`0..150`, as `eye = true` takes it) its camera looks at; the camera then stands back along them with the aircraft in the middle of the view, or at `eye`, and keeps over the ground as the chase camera does. The map's turn and pitch actions do not look around |
@@ -84,7 +85,7 @@ orbit is in.
 
 ## A plugin's own aircraft
 
-A plugin brings its aircraft to *Fly* itself, so that its one line in
+A plugin brings its aircraft to the flight itself, so that its one line in
 `ttymap.pack` is enough: `require("plugin.tps").bring(module)` adds
 `module` after the user's `aircraft`. Each module is there once, and of
 two with one id the first stays and the other is reported. `bring` keeps

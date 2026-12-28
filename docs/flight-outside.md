@@ -13,7 +13,7 @@ ttymap ctl call aircraft
 | Method | Params | Answer |
 | --- | --- | --- |
 | `aircraft` | none | `{"aircraft": [...]}`: yours first, with id `user`, while you fly, then the added ones |
-| `aircraft_add` | `aircraft` (an id from *Fly*, default `fighter`), `id` (default `ai1`, `ai2`, ...), `label`, `color` (a 256-color index), `lon`, `lat`, `alt`, `heading`, `speed`; by default where the map is centred, 300 m over the ground (a drone 100 m) | The aircraft |
+| `aircraft_add` | `aircraft` (an aircraft's id, default `fighter`), `id` (default `ai1`, `ai2`, ...), `label`, `color` (a 256-color index), `lon`, `lat`, `alt`, `heading`, `speed`; by default where the map is centred, 300 m over the ground (a drone 100 m) | The aircraft |
 | `aircraft_remove` | `id` | `{"removed": id}` |
 | `stick` | `id`; `turn` and `climb` (-1..1, a drone `fwd`, `side`, `up`, `turn`) held for `seconds` (default 2); `heading`, `alt` and `speed`, which an autopilot holds until changed; `off` to let go of them; `label` | The aircraft |
 | `wall` | `id`, `headings` (one or a list), `distance` (default 2000) | Along each heading, the first building higher than the aircraft: `m` along and its `top`; `m` is `false` when the way is clear as far as buildings are loaded, `"unknown"` where none are |
