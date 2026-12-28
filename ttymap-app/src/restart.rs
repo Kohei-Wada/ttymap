@@ -21,18 +21,16 @@ pub struct View {
 }
 
 impl View {
+    /// Where `map` is, with its heading and pitch where they come to rest.
     pub fn of(map: &MapState) -> Self {
-        let viewport = map.viewport();
+        let center = map.center();
+        let (heading, view3d) = map.resting();
         View {
-            lon: viewport.center.lon,
-            lat: viewport.center.lat,
-            zoom: viewport.zoom,
-            heading: viewport.heading.rem_euclid(360.0),
-            view3d: map
-                .mode_3d()
-                .then_some(viewport.view3d)
-                .flatten()
-                .map(|v| (v.pitch, v.fov, v.roll)),
+            lon: center.lon,
+            lat: center.lat,
+            zoom: map.zoom(),
+            heading: heading.rem_euclid(360.0),
+            view3d: view3d.map(|v| (v.pitch, v.fov, v.roll)),
         }
     }
 
@@ -248,6 +246,18 @@ mod tests {
             second.process_action(&action);
         }
         assert_eq!(View::of(&second), View::of(&first));
+    }
+
+    #[test]
+    fn an_easing_camera_hands_over_where_it_comes_to_rest() {
+        let mut map = map();
+        map.process_action(&MapAction::Toggle3d);
+        map.step(0.05);
+        map.process_action(&MapAction::Rotate(1));
+        assert!(map.easing());
+        let handed = View::of(&map);
+        map.step(10.0);
+        assert_eq!(handed, View::of(&map));
     }
 
     #[test]

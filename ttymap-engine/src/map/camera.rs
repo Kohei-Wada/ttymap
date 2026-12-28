@@ -250,6 +250,11 @@ impl Orbit {
         self.now.heading
     }
 
+    /// The view it eases to.
+    pub(super) fn target(&self) -> View3d {
+        self.target
+    }
+
     /// In 3D and not on the way out: tilting applies.
     pub(super) fn steering(&self) -> bool {
         self.on && !self.leaving
