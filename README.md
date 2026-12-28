@@ -44,6 +44,7 @@ Drive a car, ride a dragon, see the wind: browse the [ttymap org](https://github
 
 - [ttymap-directions](https://github.com/ttymap/ttymap-directions): a route by car, bicycle, on foot or by train and bus, its turns, and a flight along it.
 - [ttymap-cars](https://github.com/ttymap/ttymap-cars): a red coupe, a wedge, a kei truck, a city bus and a formula car to drive through the streets and over the bridges.
+- [ttymap-boats](https://github.com/ttymap/ttymap-boats): a speedboat, a jet ski and a ferry to drive on the sea, lakes and wide rivers.
 - [ttymap-creatures](https://github.com/ttymap/ttymap-creatures): a dragon, whales, a wyvern and a phoenix to fly with, and a dragon to ride.
 - [ttymap-weather](https://github.com/ttymap/ttymap-weather): the wind on the map, as arrows or drifting trails, and the weather at a point, from Open-Meteo.
 - [ttymap-demos](https://github.com/ttymap/ttymap-demos): scripted scenes for the 3D view.
