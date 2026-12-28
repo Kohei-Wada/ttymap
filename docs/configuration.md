@@ -329,7 +329,7 @@ runtimepath). Higher layers shadow lower ones — drop a
 `~/.config/ttymap/lua/plugin/wiki.lua` to replace ttymap's `wiki`.
 
 1. `$TTYMAP_RUNTIME` — env override (escape hatch for hackers / CI / multiple checkouts)
-2. `<workspace-root>/runtime` — `cargo run` from a git checkout (dev wins over stale install)
+2. `<workspace-root>/runtime` — debug builds only: `cargo run` from a git checkout (dev wins over stale install)
 3. `$XDG_CONFIG_HOME/ttymap` (default `~/.config/ttymap`) — user overrides
 4. `$XDG_DATA_HOME/ttymap` (default `~/.local/share/ttymap`) — `make install` target
 5. `/usr/local/share/ttymap`, then `/usr/share/ttymap` — distro packages

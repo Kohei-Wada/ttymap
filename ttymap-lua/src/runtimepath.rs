@@ -10,15 +10,14 @@
 //!
 //! 1. `$TTYMAP_RUNTIME` — env override, escape hatch for hackers /
 //!    CI / multiple-checkouts.
-//! 2. `$CARGO_MANIFEST_DIR/../runtime` — `cargo run` from a git
-//!    checkout finds the in-repo `runtime/` at the workspace root
-//!    automatically (this crate lives under `ttymap-lua/`, the
-//!    runtime sits one level up). Placed *before* XDG so a
-//!    developer's live-edited source wins over any stale
-//!    `make install` snapshot left in `~/.local/share/ttymap/`. On
-//!    a user machine this path is the maintainer's home dir baked
-//!    in at compile time and naturally doesn't exist, so it gets
-//!    filtered out and the next layer wins.
+//! 2. `$CARGO_MANIFEST_DIR/../runtime`, in debug builds only —
+//!    `cargo run` from a git checkout finds the in-repo `runtime/`
+//!    at the workspace root automatically (this crate lives under
+//!    `ttymap-lua/`, the runtime sits one level up). Placed *before*
+//!    XDG so a developer's live-edited source wins over any stale
+//!    `make install` snapshot left in `~/.local/share/ttymap/`. A
+//!    release build has neither the layer nor the path in its
+//!    binary; run one from a checkout with `$TTYMAP_RUNTIME`.
 //! 3. `$XDG_CONFIG_HOME/ttymap` (default `~/.config/ttymap`) —
 //!    user-edited overrides. Drop a `lua/plugin/info.lua` here to
 //!    shadow the bundled `info.lua`; this is also where `init.lua`
@@ -70,8 +69,9 @@ impl std::fmt::Display for RuntimePathError {
 
 /// Walk the layered resolution order and return every layer that
 /// exists and has a `lua/` subdir. Order matches the module top
-/// (env > workspace > config > data > system). On full miss, returns the candidate
-/// list back so the caller can render a "we tried these" failure.
+/// (env > workspace in a debug build > config > data > system). On
+/// full miss, returns the candidate list back so the caller can
+/// render a "we tried these" failure.
 pub fn resolve_runtime_path(dirs: Option<&AppDirs>) -> Result<Vec<PathBuf>, RuntimePathError> {
     let (found, tried): (Vec<PathBuf>, Vec<PathBuf>) = candidate_layers(dirs)
         .into_iter()
@@ -99,13 +99,7 @@ fn candidate_layers(dirs: Option<&AppDirs>) -> Vec<PathBuf> {
     if let Ok(p) = std::env::var("TTYMAP_RUNTIME") {
         out.push(PathBuf::from(p));
     }
-    if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
-        // ttymap-lua/ lives under the workspace root; runtime/ sits
-        // at that root, one level up from this crate's manifest.
-        if let Some(workspace) = PathBuf::from(manifest).parent() {
-            out.push(workspace.join("runtime"));
-        }
-    }
+    out.extend(workspace_layer());
     // The user tier (`$XDG_CONFIG_HOME/ttymap`) holds the user's
     // overrides; the bundled tier (`$XDG_DATA_HOME/ttymap`) is what
     // `make install` populates. Both come from the centralised
@@ -117,6 +111,21 @@ fn candidate_layers(dirs: Option<&AppDirs>) -> Vec<PathBuf> {
     out.extend(SYSTEM_LAYERS.iter().map(PathBuf::from));
 
     out
+}
+
+/// The checkout's `runtime/`, one level up from this crate's manifest,
+/// in a debug build; `None` in a release build.
+fn workspace_layer() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(|workspace| workspace.join("runtime"))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
 }
 
 /// Cache the resolved runtime path. Idempotent — first caller wins.
@@ -148,9 +157,7 @@ pub fn ensure_runtime_path_for_tests() {
 /// `true` iff `dir` exists. The layer's internal layout
 /// (`lua/`, `lua/plugin/`, etc.) is not Rust's concern — bundled
 /// `runtime/init.lua` and user `init.lua` decide what to
-/// `require` under each layer. The manifest path baked at compile
-/// time naturally filters out on user machines because it
-/// doesn't exist there.
+/// `require` under each layer.
 fn is_valid(dir: &Path) -> bool {
     dir.is_dir()
 }
@@ -189,6 +196,15 @@ mod tests {
             is_valid(&dev),
             "in-repo runtime/ must satisfy the validator"
         );
+    }
+
+    #[test]
+    fn only_a_debug_build_has_the_workspace_layer() {
+        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("ttymap-lua crate must have a parent (workspace root)")
+            .join("runtime");
+        assert_eq!(workspace_layer(), cfg!(debug_assertions).then_some(workspace));
     }
 
     #[test]
