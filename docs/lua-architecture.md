@@ -90,7 +90,8 @@ The runtime layers are listed in
 `<workspace-root>/runtime`, is in debug builds only; a release build
 has neither the layer nor its path.
 
-`vm.rs` puts each layer's `lua/` on `package.path` and adds two
+`vm.rs` empties `package.path` and `package.cpath`, puts each layer's
+`lua/` on `package.path` and adds two
 searchers: one replaces the file searcher so chunk names are short
 (`plugin_stats.rs` reads them to charge time to a plugin), one walks
 the layers for `<layer>/lua/<dot/path>.lua`. Plugins resolve like any other module:

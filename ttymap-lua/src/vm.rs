@@ -12,9 +12,9 @@
 //!   the stdlib `package.searchers`): walks every runtime layer's
 //!   `<layer>/lua/<rel>.lua` for `require "ttymap.fmt"`-style
 //!   lookups; returns a plain chunk.
-//! - **`package.path` extension** (`prepend_package_path`): adds
-//!   each layer's `lua/` to `package.path` so the `package.path`
-//!   searcher resolves the same lib paths.
+//! - **`package.path` extension** (`prepend_package_path`): sets
+//!   `package.path` to each layer's `lua/`, and nothing else, so the
+//!   `package.path` searcher resolves the same lib paths.
 //! - **`package.path` searcher** (`install_file_searcher`, in place
 //!   of the stdlib one): names each file from its root, so errors
 //!   and tracebacks keep the file and line (see [`chunk_name`]).
@@ -37,6 +37,8 @@ use crate::runtime_path;
 /// would happen here; for now we hand back the unmodified VM with
 /// these extras wired in:
 ///
+/// 0. `package.path` and `package.cpath` emptied first: ttymap
+///    searches only its own runtime directories.
 /// 1. A custom `package.searchers` entry that resolves `require` by
 ///    reading `<layer>/lua/<name>.lua` from disk, walking every
 ///    runtime-path layer in priority order — first hit wins, so a
@@ -51,6 +53,9 @@ use crate::runtime_path;
 /// "plugin.<name>"` from `runtime/init.lua` Just Works.
 pub fn new_lua() -> Lua {
     let lua = Lua::new();
+    if let Err(e) = clear_package_paths(&lua) {
+        log::warn!("lua: failed to clear package.path: {}", e);
+    }
     if let Err(e) = install_file_searcher(&lua) {
         log::warn!("lua: failed to install file searcher: {}", e);
     }
@@ -59,6 +64,15 @@ pub fn new_lua() -> Lua {
     }
     extend_package_path(&lua, runtime_path());
     lua
+}
+
+/// Empty `package.path` and `package.cpath`, so that `require` looks
+/// only where ttymap puts: never in the working directory (`./?.lua`),
+/// `$LUA_PATH` or Lua's built-in `/usr/local` paths.
+fn clear_package_paths(lua: &Lua) -> mlua::Result<()> {
+    let package: Table = lua.globals().get("package")?;
+    package.set("path", "")?;
+    package.set("cpath", "")
 }
 
 /// Put every layer's `lua/` in front of `package.path`, keeping
@@ -193,9 +207,8 @@ fn install_file_searcher(lua: &Lua) -> mlua::Result<()> {
 
 /// Prepend `<dir>/?.lua` and `<dir>/?/init.lua` to Lua's
 /// `package.path` so `require "name"` finds files siblings of the
-/// caller in `dir`. Failure is silent — a Lua state without the
-/// extra path falls back to the system default, which is fine for
-/// plugins that don't `require` anything.
+/// caller in `dir`. Failure is logged; a Lua state without the extra
+/// path finds only what other layers hold.
 pub(super) fn prepend_package_path(lua: &Lua, dir: &Path) {
     let Some(dir_str) = dir.to_str() else {
         return;
@@ -204,7 +217,11 @@ pub(super) fn prepend_package_path(lua: &Lua, dir: &Path) {
     let result: mlua::Result<()> = (|| {
         let package: Table = lua.globals().get("package")?;
         let existing: String = package.get("path")?;
-        package.set("path", format!("{};{}", extra, existing))
+        if existing.is_empty() {
+            package.set("path", extra)
+        } else {
+            package.set("path", format!("{};{}", extra, existing))
+        }
     })();
     if let Err(e) = result {
         log::warn!("lua: failed to extend package.path with {}: {}", dir_str, e);
