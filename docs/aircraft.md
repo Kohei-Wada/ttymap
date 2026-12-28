@@ -36,7 +36,10 @@ its keys say, stops when they are let go, and slides along walls.
 | `f` | | Stop flying |
 
 With key releases a tap moves it a little and a held key at full speed;
-without, it moves while the terminal repeats the key. The wheel steps the camera; a drag turns the drone and tilts its
+without, it moves while the terminal repeats the key. Two keys held
+work best in a terminal with the kitty keyboard protocol, such as kitty,
+Ghostty or Alacritty. In others the first, unless a turn, goes on a
+second after the second is let go. The wheel steps the camera; a drag turns the drone and tilts its
 camera.
 
 ## Shuttle

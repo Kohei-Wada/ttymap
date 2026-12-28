@@ -63,11 +63,14 @@ local function still(c)
 end
 
 -- The terminal repeats only the last key held, so an axis whose key was
--- held when another key came is carried while that other key's stream
--- goes on.
-local function slot_live(slot, t)
+-- held when another key came is carried while that other key may yet
+-- repeat, and CARRY seconds after its repeats stop: nobody can tell if it
+-- is still held. A turn is not carried on, so it aims.
+local CARRY = { fwd = 1, side = 1, up = 1, turn = 0 }
+
+local function slot_live(slot, t, untapped)
     if not slot.last then return false end
-    local limit = slot.count == 1 and (slot.tap or first_hold()) or repeat_hold(slot.jitter)
+    local limit = slot.count == 1 and (not untapped and slot.tap or first_hold()) or repeat_hold(slot.jitter)
     return t - slot.last < limit
 end
 
@@ -105,7 +108,7 @@ end
 local function hold_value(input, axis, t)
     local slot = input[axis]
     if slot_live(slot, t) then return slot.sign end
-    if slot.carried and input.stream and slot_live(input.stream, t) then return slot.sign end
+    if slot.carried and input.stream and slot_live(input.stream, t - CARRY[axis], true) then return slot.sign end
     slot.carried = false
     return 0
 end
