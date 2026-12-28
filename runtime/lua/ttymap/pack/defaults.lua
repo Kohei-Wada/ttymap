@@ -46,6 +46,6 @@ return {
     {
         id = "github.com/ttymap/ttymap-wiki",
         source = "ttymap/ttymap-wiki",
-        version = "v1.0.1",
+        version = "v1.0.2",
     },
 }
