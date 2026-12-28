@@ -2653,6 +2653,63 @@ fn explicit_version_uses_the_user_lockfile() {
 }
 
 #[test]
+fn dropping_the_version_drops_its_lock_row() {
+    let vm = PackVm::new("d-unpinned");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "1.0.0");
+    vm.write_lock("elsewhere/x", "https://elsewhere/x.git", None, HASH_B);
+    let others = std::fs::read_to_string(vm.lock_path()).unwrap();
+    let id = vm.declare(&up, r#"{ { url, version = "v2.0.0" } }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.locked(&id).1.as_deref(), Some("v2.0.0"));
+
+    let vm = vm.restart_as(&up, "1.0.0");
+    vm.declare(&up, "{ url }");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1", "{}", vm.notes());
+    assert_eq!(vm.followed(&id).0.as_deref(), Some("v1.0.0"));
+    assert_eq!(std::fs::read_to_string(vm.lock_path()).unwrap(), others);
+}
+
+#[test]
+fn an_update_keeps_the_row_of_an_undeclared_plugin() {
+    let vm = PackVm::new("d-undeclared");
+    let own = bundled_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    let up = Upstream::new(&vm);
+    up.commit_demo("one");
+    vm.declare(&up, DEMO);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    let before = std::fs::read_to_string(vm.lock_path()).unwrap();
+
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.command("Update plugins");
+    assert_eq!(std::fs::read_to_string(vm.lock_path()).unwrap(), before);
+}
+
+#[test]
+fn an_update_keeps_the_row_of_a_pinned_default() {
+    let vm = PackVm::new("d-still-pinned");
+    let up = bundled_upstream(&vm);
+    vm.pose_as(&up, "2.0.0");
+    let id = vm.declare(&up, r#"{ { url, version = "v1.0.0" } }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    let tagged = git(&up.dir, &["rev-parse", "v1.0.0^{commit}"]);
+
+    let vm = vm.restart_as(&up, "2.0.0");
+    vm.declare(&up, r#"{ { url, version = "v1.0.0" } }"#);
+    vm.exec(ADD_DEFAULTS);
+    vm.command("Update plugins");
+    assert_eq!(vm.locked(&id), (up.url(), Some("v1.0.0".into()), tagged));
+    assert!(!vm.following_path().exists());
+}
+
+#[test]
 fn defaults_survive_a_broken_user_config() {
     let vm = PackVm::new("d-broken");
     let up = bundled_upstream(&vm);
