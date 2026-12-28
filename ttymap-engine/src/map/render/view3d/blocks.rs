@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
 
-use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
+use super::deck::{Deck, Laid, band, mitres};
 use super::scene::Building;
 use super::tunnel::Bore;
 
@@ -536,25 +536,9 @@ impl Blocks {
         }
         let mut offs = Vec::with_capacity(n);
         mitres(line, width / 2.0 / m, &mut offs);
-        let chord = [ground(d.on(line, s0)), ground(d.on(line, s1))];
-        let land = [ground(line[0]), ground(line[n - 1])];
-        for step in walk(d, *high, m) {
-            let Step {
-                seg: j,
-                t: [ta, tb],
-                s: c,
-                knee,
-            } = step;
-            let side = |p: [f32; 2], o: [f32; 2], k: f32| [p[0] + o[0] * k, p[1] + o[1] * k];
-            let (a, b, oa, ob) = (line[j], line[j + 1], offs[j], offs[j + 1]);
-            let (l0, l1) = (side(a, oa, 1.0), side(b, ob, 1.0));
-            let (r0, r1) = (side(a, oa, -1.0), side(b, ob, -1.0));
-            let corners = [
-                (lerp(l0, l1, ta), c[0]),
-                (lerp(l0, l1, tb), c[1]),
-                (lerp(r0, r1, tb), c[1]),
-                (lerp(r0, r1, ta), c[0]),
-            ];
+        let laid = Laid::new(d, line, *high, m, |p| ([p[0], p[1], ground(p)], 0.0));
+        for step in laid.walk() {
+            let corners = step.corners(band(line, &offs, step.seg));
             let p = corners.map(|(p, _)| p.map(f64::from));
             let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
             for q in &p {
@@ -566,9 +550,7 @@ impl Blocks {
             if !keep([lo[0], lo[1], hi[0], hi[1]]) {
                 continue;
             }
-            let z = corners.map(|(p, c)| {
-                deck_z(d, *high, m, c, ground(p), chord, knee).max(d.landed(c, m, land))
-            });
+            let z = corners.map(|(p, s)| laid.raise(p, s, step.knee)[2]);
             each(&Piece { p, z });
         }
     }
