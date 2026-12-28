@@ -187,3 +187,20 @@ jobs:
           kill %1
           jq -e --arg rt "$(readlink -f result)/share/ttymap/runtime" \
             '.runtime == $rt and .pack[0].checkout and all(.pack[0].plugins[]; .state == "loaded")' out.json
+
+      # A release build loads no Lua from where it starts or from $LUA_PATH.
+      - name: Lua only from its own directories
+        run: |
+          ttymap=$(readlink -f result)/bin/ttymap
+          export HOME=$(mktemp -d)
+          work=$(mktemp -d)
+          for f in plugin/aircraft.lua cwdprobe/init.lua env/envprobe.lua; do
+            mkdir -p "$(dirname "$work/$f")"
+            echo "io.open('$work/ran', 'a'):write('$f\n'):close() return {}" > "$work/$f"
+          done
+          cd "$work"
+          LUA_PATH="$work/env/?.lua;;" LUA_PATH_5_4="$work/env/?.lua;;" "$ttymap" \
+            -c 'for _, m in ipairs({ "plugin.aircraft", "cwdprobe", "envprobe" }) do pcall(require, m) end error("done", 0)' \
+            < /dev/null 2>&1 | tee out.txt || true
+          grep -q 'runtime error: done' out.txt
+          if [ -e ran ]; then cat ran; exit 1; fi
