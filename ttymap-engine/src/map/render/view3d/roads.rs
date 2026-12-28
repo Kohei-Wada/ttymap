@@ -6,7 +6,7 @@ use super::camera::{
     CORNERS, Camera, Placement, ROUNDING, Surface, box_outside, clip, cross_near, hypot,
 };
 use super::cover::Patch;
-use super::deck::{Deck, Step, deck_z, lerp, mitres, walk};
+use super::deck::{Deck, Laid, band, lerp, mitres};
 use super::fog::Fog;
 use super::globe::SEA_DENS;
 use super::look::Colors;
@@ -239,22 +239,13 @@ impl Kerbs {
             cam.depth(turned[1], terrain::z_at(cam, place, lift, p, turned))
         }));
         quads.extend((0..n - 1).map(|i| {
-            let (a, b) = (line[i], line[i + 1]);
             // The nearer end decides: a long straight block runs on from it.
             let d = depths[i].min(depths[i + 1]);
             if d > cam.dist * end {
                 return None;
             }
             let dots = width * cam.f / d.max(cam.near());
-            (dots >= BAND_DOTS).then(|| {
-                let (oa, ob) = (offs[i], offs[i + 1]);
-                [
-                    [a[0] + oa[0], a[1] + oa[1]],
-                    [b[0] + ob[0], b[1] + ob[1]],
-                    [b[0] - ob[0], b[1] - ob[1]],
-                    [a[0] - oa[0], a[1] - oa[1]],
-                ]
-            })
+            (dots >= BAND_DOTS).then(|| band(line, offs, i))
         }));
         from..quads.len()
     }
@@ -670,22 +661,11 @@ impl<O: Out> Painter<O> {
                     let line = &w.rings[d.ring];
                     let quads = kerbs.of(cam, place, lift, line, w.what.width, end);
                     let segs = &kerbs.quads[quads];
-                    let at = |p: [f32; 2]| {
+                    let laid = Laid::new(d, line, w.what.deck, place.scale, |p| {
                         let t = place.ground(cam, p);
-                        [t[0], t[1], terrain::z_at(cam, place, lift, p, t)]
-                    };
-                    let chord = [at(d.on(line, s0))[2], at(d.on(line, s1))[2]];
-                    let sea = |p: [f32; 2], q: [f32; 3]| terrain::sea_z(cam, lift, p, [q[0], q[1]]);
-                    let land = [line[0], line[line.len() - 1]].map(|p| {
-                        let q = at(p);
-                        q[2] - sea(p, q)
+                        let q = [t[0], t[1], terrain::z_at(cam, place, lift, p, t)];
+                        (q, terrain::sea_z(cam, lift, p, t))
                     });
-                    let raise = |p: [f32; 2], s: f32, knee: [f32; 2]| {
-                        let mut q = at(p);
-                        q[2] = deck_z(d, w.what.deck, place.scale, s, q[2], chord, knee)
-                            .max(d.landed(s, place.scale, land) + sea(p, q));
-                        q
-                    };
                     let id = self.next_id;
                     self.next_id += 1;
                     let edge = |rec: &mut O, p, q| {
@@ -693,16 +673,11 @@ impl<O: Out> Painter<O> {
                             rec.edge(record::DECK_EDGES + c, Edge { a, b, color, id });
                         }
                     };
-                    for step in walk(d, w.what.deck, place.scale) {
-                        let Step {
-                            seg,
-                            t: [ta, tb],
-                            s: c,
-                            knee,
-                        } = step;
-                        let pair = [line[seg], line[seg + 1]];
-                        let a = raise(lerp(pair[0], pair[1], ta), c[0], knee);
-                        let b = raise(lerp(pair[0], pair[1], tb), c[1], knee);
+                    for step in laid.walk() {
+                        let (seg, knee) = (step.seg, step.knee);
+                        let [a, b] = step
+                            .ends(line[seg], line[seg + 1])
+                            .map(|(p, s)| laid.raise(p, s, knee));
                         if cam.depth(a[1], a[2]).min(cam.depth(b[1], b[2])) > cam.dist * end {
                             if let (Some(fog), Some((a, b))) = (on, clip(cam, a, b)) {
                                 let road = (a, b, color, KNOWN_FOG);
@@ -710,17 +685,11 @@ impl<O: Out> Painter<O> {
                             }
                             continue;
                         }
-                        let Some([l0, l1, r1, r0]) = segs.get(seg).copied().flatten() else {
+                        let Some(quad) = segs.get(seg).copied().flatten() else {
                             edge(&mut self.rec, a, b);
                             continue;
                         };
-                        let corners = [
-                            (l0, l1, ta, c[0]),
-                            (l0, l1, tb, c[1]),
-                            (r0, r1, tb, c[1]),
-                            (r0, r1, ta, c[0]),
-                        ]
-                        .map(|(p, q, t, c)| raise(lerp(p, q, t), c, knee));
+                        let corners = step.corners(quad).map(|(p, s)| laid.raise(p, s, knee));
                         self.deck_face(cam, corners, color, id);
                         edge(&mut self.rec, corners[0], corners[1]);
                         edge(&mut self.rec, corners[3], corners[2]);
@@ -1128,7 +1097,7 @@ impl<O: Out> Painter<O> {
 #[cfg(test)]
 mod tests {
     use super::super::camera::{HORIZON_M, MID_REACH};
-    use super::super::deck::{Deck, RAMP};
+    use super::super::deck::{Deck, RAMP, deck_z};
     use super::super::tests::camera;
     use super::*;
 

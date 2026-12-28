@@ -54,7 +54,7 @@ impl Deck {
     /// As [`Deck::lifted`], come down at `RAMP` to `ground`, the metres
     /// above sea at each end of its line, at the ends on the ground, `m`
     /// metres a tile unit.
-    pub(super) fn landed(&self, s: f32, m: f32, ground: [f32; 2]) -> f32 {
+    fn landed(&self, s: f32, m: f32, ground: [f32; 2]) -> f32 {
         let len = self.along[self.along.len() - 1];
         let from = [s - self.inset[0], len - self.inset[1] - s];
         (0..2)
@@ -152,10 +152,81 @@ pub(super) struct Step {
     pub(super) knee: [f32; 2],
 }
 
+impl Step {
+    /// Its two ends on the segment from `a` to `b`, each with how far
+    /// along the deck it lies.
+    pub(super) fn ends(&self, a: [f32; 2], b: [f32; 2]) -> [([f32; 2], f32); 2] {
+        [
+            (lerp(a, b, self.t[0]), self.s[0]),
+            (lerp(a, b, self.t[1]), self.s[1]),
+        ]
+    }
+
+    /// Its corners on `band`, its segment's, one kerb's from end to end
+    /// then the other's back, each with how far along the deck it lies.
+    pub(super) fn corners(&self, [l0, l1, r1, r0]: [[f32; 2]; 4]) -> [([f32; 2], f32); 4] {
+        let ([ta, tb], [sa, sb]) = (self.t, self.s);
+        [
+            (lerp(l0, l1, ta), sa),
+            (lerp(l0, l1, tb), sb),
+            (lerp(r0, r1, tb), sb),
+            (lerp(r0, r1, ta), sa),
+        ]
+    }
+}
+
+/// Deck `d` laid over the ground, `deck` metres high, `m` metres a tile
+/// unit. `ground` reads the ground under a point in tile units: the point
+/// where its heights are wanted, the ground's height last, and the sea's
+/// height there.
+pub(super) struct Laid<'a, G> {
+    d: &'a Deck,
+    deck: f32,
+    m: f32,
+    ground: G,
+    chord: [f32; 2],
+    land: [f32; 2],
+}
+
+impl<'a, G: Fn([f32; 2]) -> ([f32; 3], f32)> Laid<'a, G> {
+    /// Deck `d` along `line`, its ring.
+    pub(super) fn new(d: &'a Deck, line: &[[f32; 2]], deck: f32, m: f32, ground: G) -> Self {
+        let [s0, s1] = d.within;
+        let chord = [s0, s1].map(|s| ground(d.on(line, s)).0[2]);
+        let land = [line[0], line[line.len() - 1]].map(|p| {
+            let (q, sea) = ground(p);
+            q[2] - sea
+        });
+        Self {
+            d,
+            deck,
+            m,
+            ground,
+            chord,
+            land,
+        }
+    }
+
+    /// Its pieces within its tile.
+    pub(super) fn walk(&self) -> impl Iterator<Item = Step> + 'a {
+        walk(self.d, self.deck, self.m)
+    }
+
+    /// The point `p` (tile units) `s` along it between the cuts `knee`,
+    /// raised onto it.
+    pub(super) fn raise(&self, p: [f32; 2], s: f32, knee: [f32; 2]) -> [f32; 3] {
+        let (mut q, sea) = (self.ground)(p);
+        let (d, m) = (self.d, self.m);
+        q[2] =
+            deck_z(d, self.deck, m, s, q[2], self.chord, knee).max(d.landed(s, m, self.land) + sea);
+        q
+    }
+}
+
 /// The pieces of deck `d` within its tile, `deck` metres high, `m` metres
 /// a tile unit, segment by segment: the neighbour has the rest, and each
 /// segment bends where its ramps meet the deck's full height.
-pub(super) fn walk(d: &Deck, deck: f32, m: f32) -> impl Iterator<Item = Step> + '_ {
+fn walk(d: &Deck, deck: f32, m: f32) -> impl Iterator<Item = Step> + '_ {
     let knees = knees(d, deck, m);
     let [s0, s1] = d.within;
     let pieces = d.along.windows(2).enumerate().filter_map(move |(seg, w)| {
@@ -177,6 +248,19 @@ pub(super) fn walk(d: &Deck, deck: f32, m: f32) -> impl Iterator<Item = Step> + 
         }))
     });
     pieces.flatten()
+}
+
+/// The band along the `seg`th segment of `line`, `offs` its left kerb's
+/// offsets from its vertices: one kerb's corners from end to end, then
+/// the other's back.
+pub(super) fn band(line: &[[f32; 2]], offs: &[[f32; 2]], seg: usize) -> [[f32; 2]; 4] {
+    let (a, b, oa, ob) = (line[seg], line[seg + 1], offs[seg], offs[seg + 1]);
+    [
+        [a[0] + oa[0], a[1] + oa[1]],
+        [b[0] + ob[0], b[1] + ob[1]],
+        [b[0] - ob[0], b[1] - ob[1]],
+        [a[0] - oa[0], a[1] - oa[1]],
+    ]
 }
 
 pub(super) fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
