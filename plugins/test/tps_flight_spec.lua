@@ -902,4 +902,101 @@ describe("the flight", function()
         press("f")
         assert(#marks == 0)
     end)
+
+    -- A stand-in car of another plugin: 30 m/s top, `v` m/s north, put
+    -- `hop` metres north in one step and stood still when set. Returns
+    -- the cars it starts; `seen` is the last step another plugin saw.
+    local function car()
+        local crafts = {}
+        package.preload["car"] = function()
+            local a = {}
+            for k, v in pairs(require("plugin.tps.aircraft.airliner")) do
+                a[k] = v
+            end
+            a.name, a.handling, a.keys = "Car", { max_speed = 30 }, {}
+            a.start = function(at)
+                crafts[#crafts + 1] = { lon = at.lon, lat = at.lat, alt = at.ground, v = 20 }
+                return crafts[#crafts]
+            end
+            a.step = function(c, dt)
+                local m = c.hop or c.v * dt
+                if c.hop then
+                    c.hop, c.v = nil, 0
+                end
+                c.lat = c.lat + math.deg(m / 6378137)
+            end
+            a.pose = function(c) return { lon = c.lon, lat = c.lat, alt = c.alt, heading = 0, pitch = 0, roll = 0 } end
+            a.hud = function() return "" end
+            return a
+        end
+        tps.on_step(function(f) seen = f end)
+        return crafts
+    end
+
+    it("a car put back on the road shows no speed it never had", function()
+        stub.prelude()
+        stub.plugin()
+        local crafts = car()
+        tps.setup({ aircraft = { "car" } })
+        tps.fly("car", { lon = 139.77, lat = 35.63 })
+        for _ = 1, 5 do
+            tick(0.033)
+        end
+        near(seen.speed, 20, 0.01)
+        crafts[1].hop = 300
+        tick(0.033)
+        assert(seen.speed <= 20 + 0.01, "the jump: " .. seen.speed)
+        tick(0.033)
+        near(seen.speed, 0)
+        crafts[1].v = 20
+        for _, dt in ipairs({ 0.033, 0.2, 0.25 }) do
+            tick(dt)
+            near(seen.speed, 20, 0.01)
+        end
+    end)
+
+    it("a long pause between two frames keeps the speed", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        tps.fly("fighter", { lon = 139.77, lat = 35.63, alt = 3000, speed = 250 })
+        for _ = 1, 5 do
+            tick(0.033)
+        end
+        tick(3)
+        near(tps.current().speed, 250, 1)
+        tick(0.033)
+        near(tps.current().speed, 250, 1)
+    end)
+
+    it("switching from the shuttle in orbit to a car shows the car s speed", function()
+        stub.prelude()
+        stub.plugin()
+        car()
+        tps.setup({ aircraft = { "plugin.tps.aircraft.shuttle", "car" } })
+        tps.fly("shuttle", { lon = 140, lat = 36, alt = 420000, heading = 60, speed = 7660, orbit = true })
+        tick(0.033)
+        tick(0.033)
+        assert(seen.speed > 7000, seen.speed)
+        choose("Car")
+        tick(0.033)
+        assert(seen.id == "car")
+        near(seen.speed, 20, 0.01)
+    end)
+
+    it("the shuttle in orbit and a fast plane read right at a low frame rate", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        tps.fly("shuttle", { lon = 140, lat = 36, alt = 420000, heading = 60, speed = 7660, orbit = true })
+        for _ = 1, 4 do
+            tick(0.25)
+            near(tps.current().speed, 7660, 400)
+        end
+        tps.fly("fighter", { lon = 139.77, lat = 35.63, alt = 3000, speed = 1300 })
+        for _ = 1, 4 do
+            tick(0.2)
+            near(tps.current().speed, 1300, 5)
+        end
+    end)
 end)
