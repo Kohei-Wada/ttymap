@@ -75,7 +75,9 @@ step. A railway, drawn as a line, has no deck.
 
 A ramp that ends on another raised road's line, where the tile drops
 that road's vertex, joins it there; one that passes under a road does
-not.
+not. Where a ramp runs less than 4.5 m under the road it joins, that
+road's deck over it does not count: neither `deck` nor `wall` answers
+it there.
 
 `deck` gives the top of the highest deck drawn over the point that
 stands no higher than `alt` metres above sea (any height without it),

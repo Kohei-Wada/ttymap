@@ -32,14 +32,20 @@ pub(super) const DECK_DEPTH: f32 = 2.0;
 /// the buildings standing on it.
 const ON_DECK: f32 = 5.0;
 
+/// Metres under a deck within which a way that joins it is the same
+/// road: no car fits between them, so there only the joining way counts.
+const JOINED: f32 = 4.5;
+
 /// A raised way's deck as drawn: its line in tile units, metres from
-/// kerb to kerb and over the ground, and how it comes down.
+/// kerb to kerb and over the ground, how it comes down, and the decks
+/// that join it, each by its place among the tile's.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Slab {
     pub(super) line: Vec<[f32; 2]>,
     pub(super) width: f32,
     pub(super) high: f32,
     pub(super) deck: Deck,
+    pub(super) joined: Vec<u32>,
 }
 
 /// One tile's buildings, in the tile's units (`extent` across), and its
@@ -153,7 +159,11 @@ impl Blocks {
             + self
                 .slabs
                 .iter()
-                .map(|d| size_of::<Slab>() + (d.line.capacity() + d.deck.along.capacity()) * 8)
+                .map(|d| {
+                    size_of::<Slab>()
+                        + (d.line.capacity() + d.deck.along.capacity()) * 8
+                        + d.joined.capacity() * 4
+                })
                 .sum::<usize>()
             + self
                 .bores
@@ -193,6 +203,7 @@ impl Blocks {
                 .chain(k.lift.iter().flatten());
             let f = f.chain([&d.width, &d.high]);
             f.for_each(|v| v.to_bits().hash(&mut h));
+            d.joined.hash(&mut h);
         }
         for b in &self.bores {
             let f = b.line.iter().flatten().chain([&b.width]);
@@ -419,7 +430,9 @@ impl Blocks {
                 if let Some((t, normal)) = meet(edges, inside(&q, s), s, u, limit, r) {
                     let at = [s[0] + u[0] * t, s[1] + u[1] * t];
                     let top = piece.top(at);
-                    best = Some(Hit { t, top, normal });
+                    if !self.joins_under(i, at, top, m, &ground) {
+                        best = Some(Hit { t, top, normal });
+                    }
                 }
             });
         }
@@ -454,18 +467,48 @@ impl Blocks {
             {
                 continue;
             }
-            let near = |b: [f64; 4]| (b[0]..=b[2]).contains(&p[0]) && (b[1]..=b[3]).contains(&p[1]);
+            let near = |b: [f64; 4]| contains(b, p);
             self.pieces(i, m, near, &ground, |piece| {
                 if !inside(&piece.p, p) {
                     return;
                 }
                 let top = piece.top(p);
-                if top <= alt && best.is_none_or(|b| top > b) {
+                if top <= alt
+                    && best.is_none_or(|b| top > b)
+                    && !self.joins_under(i, p, top, m, &ground)
+                {
                     best = Some(top);
                 }
             });
         }
         best
+    }
+
+    /// Whether a deck that joins deck `i` runs under `p` (tile units)
+    /// within `JOINED` of its top there, `top`: `m` metres a tile unit,
+    /// the ground read by `ground`.
+    fn joins_under(
+        &self,
+        i: usize,
+        p: V,
+        top: f32,
+        m: f32,
+        ground: &impl Fn([f32; 2]) -> f32,
+    ) -> bool {
+        let mut under = false;
+        for &k in &self.slabs[i].joined {
+            if under {
+                break;
+            }
+            let near = |b: [f64; 4]| contains(b, p);
+            self.pieces(k as usize, m, near, ground, |piece| {
+                if inside(&piece.p, p) {
+                    let z = piece.top(p);
+                    under |= z <= top && top - z < JOINED;
+                }
+            });
+        }
+        under
     }
 
     /// Each piece of deck `i` within the tile as drawn, between the cuts
@@ -484,6 +527,7 @@ impl Blocks {
             width,
             high,
             deck: d,
+            ..
         } = &self.slabs[i];
         let n = line.len();
         let [s0, s1] = d.within;
@@ -601,6 +645,11 @@ impl Piece {
         }
         Some(q)
     }
+}
+
+/// Whether `p` lies in the box `b`.
+fn contains(b: [f64; 4], p: V) -> bool {
+    (b[0]..=b[2]).contains(&p[0]) && (b[1]..=b[3]).contains(&p[1])
 }
 
 /// Whether `p` lies in the ring `q`.
@@ -917,6 +966,7 @@ mod tests {
                 within: [0.0, len],
                 lift: Vec::new(),
             },
+            joined: Vec::new(),
         }
     }
 
@@ -1002,6 +1052,36 @@ mod tests {
         let side = side.expect("its side");
         assert!((side.t - 0.09).abs() < 1e-6, "{side:?}");
         assert!((side.normal[0] + 1.0).abs() < 1e-9, "faces west: {side:?}");
+    }
+
+    /// A ramp 7 m wide up from the ground at x = 0.2 to 12 m at x = 0.4,
+    /// on to x = 0.5, and 5 m beside it a road 22 m wide 12 m up along the
+    /// whole tile, that the ramp joins or not, on flat ground 10 m up.
+    fn beside_a_road(joins: bool) -> Blocks {
+        let ramp = slab([0.2, 0.5], [0.5, 0.5], 7.0, 12.0, [0.0, 12.0]);
+        let mut road = slab([0.0, 0.505], [1.0, 0.505], 22.0, 12.0, [12.0, 12.0]);
+        if joins {
+            road.joined = vec![0];
+        }
+        Blocks::new(&[], vec![ramp, road], Vec::new(), 4096)
+    }
+
+    #[test]
+    fn a_road_counts_over_a_ramp_but_where_the_ramp_joins_it_just_under_it() {
+        for joins in [false, true] {
+            let b = beside_a_road(joins);
+            let deck = |x: f64| b.deck([x, 0.5], f32::INFINITY, M, GROUND).unwrap();
+            assert_eq!(deck(0.3), 22.0, "joins {joins}: 6 m over the ramp");
+            let near = deck(0.38);
+            let ahead = b.wall([0.37, 0.5], [1.0, 0.0], 0.01, 0.0, 21.0, M, GROUND);
+            if joins {
+                assert!((near - 20.8).abs() < 1e-3, "the ramp: {near}");
+                assert_eq!(ahead, None);
+            } else {
+                assert_eq!(near, 22.0);
+                assert!(ahead.is_some_and(|h| h.top == 22.0), "{ahead:?}");
+            }
+        }
     }
 
     /// Ways' properties and points, and buildings' heights, bases and
@@ -1263,10 +1343,70 @@ mod tests {
             .copied()
             .chain([(1456, 937)])
             .collect();
-        let (alt, step, wall) = drive(&b, &path, 3.0);
-        assert!((alt - 15.0).abs() < 0.01, "on the main line: {alt}");
-        assert!(step <= 0.3, "{step}");
-        assert_eq!(wall, None);
+        for off in [-1.5, 0.0, 1.5] {
+            let (alt, step, wall) = drive(&b, &beside(&path, off), 3.0);
+            assert!(
+                (alt - 15.0).abs() < 0.01,
+                "{off} m right, on the main line: {alt}"
+            );
+            assert!(step <= 0.3, "{off} m right: {step}");
+            assert_eq!(wall, None, "{off} m right");
+        }
+    }
+
+    /// `path` moved `m` metres to its right, each vertex along the mean of
+    /// its segments' normals.
+    fn beside(path: &[Point], m: f64) -> Vec<Point> {
+        let k = m * 4096.0 / f64::from(BAY);
+        let normal = |a: Point, b: Point| {
+            let (dx, dy) = (f64::from(b.0 - a.0), f64::from(b.1 - a.1));
+            let l = dx.hypot(dy);
+            [-dy / l, dx / l]
+        };
+        let n = path.len();
+        (0..n)
+            .map(|i| {
+                let a = normal(path[i.max(1) - 1], path[i.max(1)]);
+                let b = normal(path[i.min(n - 2)], path[i.min(n - 2) + 1]);
+                let (nx, ny) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+                let p = path[i];
+                let at = |v: i16, d: f64| (f64::from(v) + d * k).round() as i16;
+                (at(p.0, nx), at(p.1, ny))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_road_over_the_ramp_that_does_not_join_it_still_stops_and_holds() {
+        let ramp = |layer| {
+            vec![
+                ("class", "motorway"),
+                ("brunnel", "bridge"),
+                ("layer", layer),
+                ("ramp", "1"),
+            ]
+        };
+        let road: Vec<_> = vec![("class", "motorway"), ("brunnel", "bridge"), ("layer", "2")];
+        let props = [
+            vec![("class", "motorway"), ("ramp", "1")],
+            ramp("1"),
+            ramp("2"),
+            road.clone(),
+            road.clone(),
+            road.clone(),
+            road.clone(),
+            road,
+        ];
+        let over: Line = &[(885, -64), (885, 4160)];
+        let lines = SHIBA.iter().copied().chain([over]);
+        let ways: Vec<_> = props.iter().zip(lines).map(|(p, l)| (&p[..], l)).collect();
+        let b = tile(&ways, &[]);
+        let path: Vec<Point> = SHIBA[0].iter().chain(&SHIBA[1][1..]).copied().collect();
+        let (_, _, wall) = drive(&b, &beside(&path, 1.5), 3.0);
+        let x = wall.map(|p| p[0] * 4096.0);
+        assert!(x.is_some_and(|x| (855.0..885.0).contains(&x)), "{x:?}");
+        let top = b.deck([885.0 / 4096.0, 821.0 / 4096.0], f32::INFINITY, BAY, SHORE);
+        assert_eq!(top, Some(15.0));
     }
 
     /// Rainbow Bridge's upper road, east and west, in 14/14552/6454 with

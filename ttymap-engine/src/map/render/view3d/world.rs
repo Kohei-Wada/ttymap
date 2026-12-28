@@ -251,6 +251,7 @@ mod tests {
                 within: [0.0, 1.0],
                 lift: Vec::new(),
             },
+            joined: Vec::new(),
         };
         let mut relief = Relief::new(100, 100, 1.0, 5.0);
         relief.add_blocks(
