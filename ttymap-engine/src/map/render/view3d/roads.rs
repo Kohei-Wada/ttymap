@@ -1748,6 +1748,7 @@ mod tests {
                     width: w.what.width,
                     high: w.what.deck,
                     deck: d.clone(),
+                    joined: Vec::new(),
                 }
             });
             Arc::new(Blocks::new(&[], slabs.collect(), Vec::new(), 4096))
@@ -1892,6 +1893,7 @@ mod tests {
             width: w.what.width,
             high: w.what.deck,
             deck: d.clone(),
+            joined: Vec::new(),
         };
         scene.blocks = Arc::new(Blocks::new(&[], vec![slab], Vec::new(), 4096));
         let scene = Arc::new(scene);

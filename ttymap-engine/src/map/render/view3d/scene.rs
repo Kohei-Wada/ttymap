@@ -944,10 +944,12 @@ impl Scene {
         // already from where it first runs on that way's deck, back onto
         // the way it goes on from where it does so all its length.
         let mut stands = Vec::new();
+        let mut onto = vec![Vec::new(); s.decks.len()];
         for &(i, e, way, ring, at) in &joined {
-            let Some(o) = s.decks.iter().find(|d| (d.way, d.ring) == (way, ring)) else {
+            let Some(j) = s.decks.iter().position(|d| (d.way, d.ring) == (way, ring)) else {
                 continue;
             };
+            let o = &s.decks[j];
             let len = o.along[o.along.len() - 1];
             let h = rise(o.ends, o.inset, s.ways[way].what.deck, m, at, len);
             let other = &s.ways[way];
@@ -958,6 +960,7 @@ impl Scene {
                     continue;
                 }
                 seen.push(k);
+                onto[j].push(k as u32);
                 let d = &s.decks[k];
                 let line = &s.ways[d.way].rings[d.ring];
                 let inset = alongside(line, e, &other.rings[ring], other.what.width / 2.0 / m);
@@ -1001,13 +1004,15 @@ impl Scene {
         let slabs = s
             .decks
             .iter()
-            .map(|d| {
+            .zip(onto)
+            .map(|(d, joined)| {
                 let w = &s.ways[d.way];
                 Slab {
                     line: w.rings[d.ring].clone(),
                     width: w.what.width,
                     high: w.what.deck,
                     deck: d.clone(),
+                    joined,
                 }
             })
             .collect();
