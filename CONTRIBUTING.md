@@ -54,6 +54,9 @@ the build compiles the tile protobuf with `protox`, so no system
 `protoc` is needed. CI also runs `nix develop -c cargo machete`, which
 fails on a dependency no crate uses.
 
+Only a debug build finds the checkout's `runtime/`; run a release build
+from the checkout with `TTYMAP_RUNTIME=$PWD/runtime`.
+
 `nix develop -c make lua-lint` checks the Lua in `runtime/` and `plugins/`:
 its form (StyLua, `stylua runtime plugins` fixes it), luacheck and the types
 lua-language-server sees. CI and the pre-commit hook run it too.

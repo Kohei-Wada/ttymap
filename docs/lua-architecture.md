@@ -87,8 +87,8 @@ mirrored before its frame is requested and is right in every callback.
 
 The runtime layers are listed in
 [Configuration](configuration.md#runtime-path-resolution). Layer 2,
-`<workspace-root>/runtime`, is a path baked in at compile time; on a
-user's machine it does not exist and drops out.
+`<workspace-root>/runtime`, is in debug builds only; a release build
+has neither the layer nor its path.
 
 `vm.rs` puts each layer's `lua/` on `package.path` and adds two
 searchers: one replaces the file searcher so chunk names are short
