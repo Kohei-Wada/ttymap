@@ -322,8 +322,8 @@ fn keys_to_vec(keys: mlua::Value) -> mlua::Result<Vec<String>> {
 }
 
 /// Read every `ttymap.opt.*` leaf and merge it into a fresh `Config`
-/// seeded with `defaults`. Type errors on any field silently fall
-/// back to the seeded value (the field stays at its default). The
+/// seeded with `defaults`. Type errors on any field fall back to the
+/// seeded value; [`read_problems`] names a number that does. The
 /// loader's recovery posture: ttymap doesn't crash because of a
 /// `ttymap.opt.cache.memory_tiles = "lots"` typo.
 pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
@@ -331,24 +331,8 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
     let opt: Table = ttymap.get("opt")?;
 
     let mut cfg = defaults.clone();
+    read_numbers(lua, &mut cfg);
 
-    if let Ok(t) = opt.get::<Table>("map") {
-        if let Ok(v) = t.get::<f64>("lat") {
-            cfg.map.lat = Some(v);
-        }
-        if let Ok(v) = t.get::<f64>("lon") {
-            cfg.map.lon = Some(v);
-        }
-        if let Ok(v) = t.get::<Option<f64>>("zoom") {
-            cfg.map.zoom = v;
-        }
-        if let Ok(v) = t.get::<f64>("max_zoom") {
-            cfg.map.max_zoom = v;
-        }
-        if let Ok(v) = t.get::<f64>("zoom_step") {
-            cfg.map.zoom_step = v;
-        }
-    }
     if let Ok(t) = opt.get::<Table>("render") {
         if let Ok(v) = t.get::<String>("style") {
             cfg.engine.render.style = v;
@@ -365,23 +349,11 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         if let Ok(v) = t.get::<bool>("stars") {
             cfg.engine.render.stars = v;
         }
-        if let Ok(v) = t.get::<Option<f64>>("cell_aspect") {
-            cfg.map.cell_aspect = v;
-        }
     }
-    if let Ok(t) = opt.get::<Table>("cache") {
-        if let Ok(v) = t.get::<bool>("tiles") {
-            cfg.engine.cache.tiles = v;
-        }
-        if let Ok(v) = t.get::<usize>("memory_tiles") {
-            cfg.engine.cache.memory_tiles = v;
-        }
-        if let Ok(v) = t.get::<usize>("memory_mb") {
-            cfg.engine.cache.memory_mb = v;
-        }
-        if let Ok(v) = t.get::<usize>("disk_mb") {
-            cfg.engine.cache.disk_mb = v;
-        }
+    if let Ok(t) = opt.get::<Table>("cache")
+        && let Ok(v) = t.get::<bool>("tiles")
+    {
+        cfg.engine.cache.tiles = v;
     }
     if let Ok(t) = opt.get::<Table>("tile")
         && let Ok(v) = t.get::<String>("source")
@@ -389,15 +361,6 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
         cfg.engine.tile.source = TileSource::from_name(&v);
     }
     if let Ok(t) = opt.get::<Table>("runtime") {
-        if let Ok(v) = t.get::<u64>("poll_timeout_ms") {
-            cfg.runtime.poll_timeout_ms = v;
-        }
-        if let Ok(v) = t.get::<u64>("overlay_redraw_ms") {
-            cfg.runtime.overlay_redraw_ms = v;
-        }
-        if let Ok(v) = t.get::<u16>("window_width") {
-            cfg.runtime.window_width = v;
-        }
         if let Ok(v) = t.get::<bool>("show_ui") {
             cfg.runtime.show_ui = v;
         }
@@ -411,7 +374,7 @@ pub(crate) fn read_back(lua: &Lua, defaults: &Config) -> mlua::Result<Config> {
 
 /// Read what `ttymap.opt` says of colors and the sky into `render`, and
 /// what to tell the user about it, one line each: bad colors, a bad
-/// sky and a removed tile source.
+/// sky, a removed tile source and a number ttymap cannot use.
 pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String> {
     let auto = env_truecolor();
     let (colors, mut problems) = read_colors(lua, auto);
@@ -446,8 +409,121 @@ pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String>
     if let Ok(Err(problem)) = command.as_ref().map(read_engine_command) {
         problems.push(format!("ttymap.opt.runtime.engine_command: {problem}"));
     }
+    problems.extend(read_numbers(lua, &mut Config::default()));
     problems.extend(read_windows(lua));
     problems
+}
+
+type SetNumber = fn(&Lua, Value, &mut Config) -> Result<(), String>;
+
+/// Every number in `ttymap.opt`, read only through [`read_numbers`].
+const NUMBERS: &[(&str, &str, SetNumber)] = &[
+    ("map", "lat", |l, v, c| {
+        c.map.lat = number(l, v)?.or(c.map.lat);
+        Ok(())
+    }),
+    ("map", "lon", |l, v, c| {
+        c.map.lon = number(l, v)?.or(c.map.lon);
+        Ok(())
+    }),
+    ("map", "zoom", |l, v, c| {
+        c.map.zoom = number(l, v)?;
+        Ok(())
+    }),
+    ("map", "max_zoom", |l, v, c| {
+        c.map.max_zoom = number(l, v)?.unwrap_or(c.map.max_zoom);
+        Ok(())
+    }),
+    ("map", "zoom_step", |l, v, c| {
+        c.map.zoom_step = number(l, v)?.unwrap_or(c.map.zoom_step);
+        Ok(())
+    }),
+    ("render", "cell_aspect", |l, v, c| {
+        c.map.cell_aspect = number(l, v)?;
+        Ok(())
+    }),
+    ("cache", "memory_tiles", |l, v, c| {
+        let cache = &mut c.engine.cache;
+        cache.memory_tiles = number(l, v)?.unwrap_or(cache.memory_tiles);
+        Ok(())
+    }),
+    ("cache", "memory_mb", |l, v, c| {
+        let cache = &mut c.engine.cache;
+        cache.memory_mb = number(l, v)?.unwrap_or(cache.memory_mb);
+        Ok(())
+    }),
+    ("cache", "disk_mb", |l, v, c| {
+        let cache = &mut c.engine.cache;
+        cache.disk_mb = number(l, v)?.unwrap_or(cache.disk_mb);
+        Ok(())
+    }),
+    ("runtime", "poll_timeout_ms", |l, v, c| {
+        let runtime = &mut c.runtime;
+        runtime.poll_timeout_ms = number(l, v)?.unwrap_or(runtime.poll_timeout_ms);
+        Ok(())
+    }),
+    ("runtime", "overlay_redraw_ms", |l, v, c| {
+        let runtime = &mut c.runtime;
+        runtime.overlay_redraw_ms = number(l, v)?.unwrap_or(runtime.overlay_redraw_ms);
+        Ok(())
+    }),
+    ("runtime", "window_width", |l, v, c| {
+        let runtime = &mut c.runtime;
+        runtime.window_width = number(l, v)?.unwrap_or(runtime.window_width);
+        Ok(())
+    }),
+];
+
+/// Set each number in [`NUMBERS`] that ttymap can use into `cfg`, and
+/// name each one set that it cannot; that one keeps its value in `cfg`.
+fn read_numbers(lua: &Lua, cfg: &mut Config) -> Vec<String> {
+    let opt = lua
+        .globals()
+        .get::<Table>("ttymap")
+        .and_then(|t| t.get::<Table>("opt"));
+    let Ok(opt) = opt else {
+        return Vec::new();
+    };
+    NUMBERS
+        .iter()
+        .filter_map(|(table, key, set)| {
+            let t = opt.get::<Table>(*table).ok()?;
+            let value = t.get::<Value>(*key).ok()?;
+            set(lua, value, cfg)
+                .err()
+                .map(|problem| format!("ttymap.opt.{table}.{key}: {problem}"))
+        })
+        .collect()
+}
+
+trait Number: mlua::FromLua {
+    const WHAT: &'static str;
+}
+
+impl Number for f64 {
+    const WHAT: &'static str = "a number";
+}
+
+impl Number for usize {
+    const WHAT: &'static str = "a whole number, 0 or more";
+}
+
+impl Number for u64 {
+    const WHAT: &'static str = "a whole number, 0 or more";
+}
+
+impl Number for u16 {
+    const WHAT: &'static str = "a whole number from 0 to 65535";
+}
+
+/// `None` for nil.
+fn number<T: Number>(lua: &Lua, value: Value) -> Result<Option<T>, String> {
+    if value.is_nil() {
+        return Ok(None);
+    }
+    lua.unpack(value.clone())
+        .map(Some)
+        .map_err(|_| format!("expected {}, got {}", T::WHAT, show(&value)))
 }
 
 /// `ttymap.opt.runtime.engine_command`: nil, or a list of one or more
@@ -835,6 +911,54 @@ mod tests {
             cfg.engine.cache.memory_tiles,
             Config::default().engine.cache.memory_tiles
         );
+    }
+
+    #[test]
+    fn a_number_ttymap_cannot_use_is_named_and_the_default_kept() {
+        let default = Config::default().engine.cache.memory_mb;
+        for (value, problem) in [
+            ("256.5", "expected a whole number, 0 or more, got 256.5"),
+            (
+                r#""lots""#,
+                r#"expected a whole number, 0 or more, got "lots""#,
+            ),
+            ("-1", "expected a whole number, 0 or more, got -1"),
+        ] {
+            let source = format!("ttymap.opt.cache.memory_mb = {value}");
+            let (cfg, _) = run(&source);
+            assert_eq!(cfg.engine.cache.memory_mb, default, "{source}");
+            let (_, problems) = read_opt_problems(&source);
+            assert_eq!(
+                problems,
+                vec![format!("ttymap.opt.cache.memory_mb: {problem}")],
+                "{source}"
+            );
+        }
+        let (_, problems) =
+            read_opt_problems("ttymap.opt.runtime.window_width = 70000; ttymap.opt.map.zoom = {}");
+        assert_eq!(
+            problems,
+            vec![
+                "ttymap.opt.map.zoom: expected a number, got table",
+                "ttymap.opt.runtime.window_width: expected a whole number from 0 to 65535, got 70000",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_number_ttymap_can_use_says_nothing() {
+        for (source, memory_mb) in [
+            ("ttymap.opt.cache.memory_mb = 256", 256),
+            ("ttymap.opt.cache.memory_mb = 256.0", 256),
+        ] {
+            let (cfg, _) = run(source);
+            assert_eq!(cfg.engine.cache.memory_mb, memory_mb, "{source}");
+            let (_, problems) = read_opt_problems(source);
+            assert!(problems.is_empty(), "{source}: {problems:?}");
+        }
+        let (_, problems) =
+            read_opt_problems("ttymap.opt.map.lat = nil; ttymap.opt.map.zoom = nil");
+        assert!(problems.is_empty(), "{problems:?}");
     }
 
     #[test]
