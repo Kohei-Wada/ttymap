@@ -198,16 +198,20 @@ mod tests {
         );
     }
 
+    #[cfg(debug_assertions)]
     #[test]
-    fn only_a_debug_build_has_the_workspace_layer() {
+    fn a_debug_build_has_the_workspace_layer() {
         let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("ttymap-lua crate must have a parent (workspace root)")
             .join("runtime");
-        assert_eq!(
-            workspace_layer(),
-            cfg!(debug_assertions).then_some(workspace)
-        );
+        assert_eq!(workspace_layer(), Some(workspace));
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_release_build_has_no_workspace_layer() {
+        assert_eq!(workspace_layer(), None);
     }
 
     #[test]
