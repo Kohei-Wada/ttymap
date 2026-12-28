@@ -14,5 +14,6 @@ ttymap/ttymap-aircraft 99cca5367a4889efacbf72272f86b84ca5493e8e
 ttymap/ttymap-geo-quiz 5d4893631a88a930a6be85e30fef3c523868c0b9
 ttymap/ttymap-geohash 8c695cfaf682405271d5d61ec9019bcd76afe63c
 ttymap/ttymap-quake 848d308fc685cec7f61f3d4ac00cfe5a73c49ad6
+ttymap/ttymap-satellite 445b0b073426afeb0783a69b3619d3cc45013a0b
 ttymap/ttymap-terminator 840c0de3891973d5f98ac46a52aacabf89721e00
 ttymap/ttymap-wiki 2e4d1077b87f83f950ead865c136491651da5582

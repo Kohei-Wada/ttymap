@@ -21,7 +21,7 @@ fn test(home: &Path, args: &[&str]) -> Output {
 fn the_bundled_plugins_pass_their_tests() {
     let out = test(
         common::home("bundled").path(),
-        &["plugins", "--main", "satellite"],
+        &["plugins", "--main", "tps"],
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
@@ -211,7 +211,20 @@ end)
 
 #[test]
 fn a_plugin_it_cannot_find_is_an_error() {
-    let out = test(common::home("none").path(), &["plugins"]);
+    let tmp = common::home("none");
+    let home = tmp.path();
+    for name in ["a", "b"] {
+        let file = home.join(format!("two/lua/plugin/{name}.lua"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "return {}").unwrap();
+    }
+    std::fs::create_dir(home.join("two/test")).unwrap();
+    std::fs::write(home.join("two/test/a_spec.lua"), "").unwrap();
+    let out = common::ttymap(home)
+        .args(["test", "two"])
+        .current_dir(home)
+        .output()
+        .expect("run ttymap");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("set main"), "{stderr}");

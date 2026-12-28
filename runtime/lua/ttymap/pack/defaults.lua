@@ -14,7 +14,6 @@ return {
         root = "plugins",
         name = "ttymap plugins",
         plugins = {
-            "satellite",
             "tps",
         },
     },
@@ -37,6 +36,11 @@ return {
         id = "github.com/ttymap/ttymap-quake",
         source = "ttymap/ttymap-quake",
         version = "v1.1.0",
+    },
+    {
+        id = "github.com/ttymap/ttymap-satellite",
+        source = "ttymap/ttymap-satellite",
+        version = "v1.0.0",
     },
     {
         id = "github.com/ttymap/ttymap-terminator",

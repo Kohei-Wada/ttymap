@@ -41,7 +41,7 @@ fn palette_of(registry: &LuaRegistryHandle) -> Vec<String> {
     palette
 }
 
-const SHIPPED_PALETTE: [&str; 17] = [
+const SHIPPED_PALETTE: [&str; 16] = [
     "Export frame as ANSI|",
     "Find a place in view|/",
     "Flight: look back|",
@@ -57,7 +57,6 @@ const SHIPPED_PALETTE: [&str; 17] = [
     "Toggle center marker|c",
     "Toggle help|?",
     "Toggle minimap|M",
-    "Toggle satellite|",
     "Update plugins|",
 ];
 
@@ -75,9 +74,9 @@ fn checkout_registers_the_same_surface() {
     assert_eq!(vm.ticks.len(), 10);
     assert_eq!(palette_of(&vm.registry), SHIPPED_PALETTE);
     let registry = vm.registry.borrow();
-    // Seven keys, and `sky`, `satellite` and the two each of `areas` and of
-    // the flight's palette, which have none until a user binds one.
-    assert_eq!(registry.key_count(), 13);
+    // Seven keys, and `sky` and the two each of `areas` and of the
+    // flight's palette, which have none until a user binds one.
+    assert_eq!(registry.key_count(), 12);
     for key in "/?cfmsM".chars() {
         assert!(
             registry
@@ -157,10 +156,12 @@ fn a_moved_plugin_named_in_the_old_form_names_its_repository() {
             r#"
             ttymap = { version = "0.0.0" }
             local spec, out = require("ttymap.pack.spec"), {}
-            for _, name in ipairs({ "aircraft", "geo_quiz", "geohash", "quake", "terminator", "wiki" }) do
+            for _, name in ipairs({ "aircraft", "geo_quiz", "geohash", "quake", "satellite", "terminator", "wiki" }) do
                 local _, err = spec.parse({ "Kohei-Wada/ttymap", opts = { [name] = {} } })
                 out[#out + 1] = err
             end
+            local _, err = spec.parse({ "Kohei-Wada/ttymap", plugins = { "satellite" } })
+            out[#out + 1] = err
             return out
             "#,
         )
@@ -171,8 +172,10 @@ fn a_moved_plugin_named_in_the_old_form_names_its_repository() {
         "geo_quiz",
         "geohash",
         "quake",
+        "satellite",
         "terminator",
         "wiki",
+        "satellite",
     ]
     .iter()
     .map(|name| {

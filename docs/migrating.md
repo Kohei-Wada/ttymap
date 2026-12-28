@@ -161,3 +161,7 @@ its options unkeyed.
 | `{ "Kohei-Wada/ttymap", opts = { x = { ... } } }` | `{ "ttymap/ttymap-x", opts = { ... } }` |
 | `{ "Kohei-Wada/ttymap", opts = { aircraft = { ... } } }` | `{ "ttymap/ttymap-aircraft", opts = { ... } }` |
 | `{ "Kohei-Wada/ttymap", plugins = { ... } }` without `x` | `{ "ttymap/ttymap-x", enabled = false }` |
+| `{ "Kohei-Wada/ttymap", plugins = { "tps" } }` | the same, and `{ "ttymap/ttymap-satellite", enabled = false }` |
+
+A plugin you left out of `plugins` this way loads again once it moves out,
+until you add its `enabled = false` line.
