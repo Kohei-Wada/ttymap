@@ -8,6 +8,7 @@ local M = {}
 M.lines = {
     ["0.20.0"] = {
         { "Drive a boat", "ttymap-boats: add it to ttymap.pack in init.lua" },
+        { "Ride the dragon", "ttymap-creatures now adds it to Fly by itself" },
         { "For plugin authors", "ttymap.held tells whether a key is held" },
     },
     ["0.19.0"] = {
