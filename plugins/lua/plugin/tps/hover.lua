@@ -14,6 +14,7 @@
 -- drone's drawing, camera and `speeds`: a list of
 -- `{ name, h = m/s, v = m/s, turn = deg/s }`, the one at `speed` first.
 
+local held = require("ttymap.held")
 local plane = require("plugin.tps.plane")
 
 local M = {}
@@ -33,102 +34,35 @@ local TURN_TAP = 0.1
 local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
 local function ease(x, to, dt, tau) return x + (to - x) * (1 - math.exp(-dt / tau)) end
 
--- Without releases: how long a press keeps an axis going before the next
--- one, learned across drones. The first press waits out the terminal's
--- repeat delay; later ones its rate, or the longest gap seen between
--- repeats (ssh bunches them).
-local learn = { delay = 0.55, interval = 0.035, jitter = 0 }
-local function first_hold() return learn.delay + 0.1 end
-local function repeat_hold(jitter)
-    return math.min(0.3, math.max(0.1, 3 * learn.interval, 1.3 * math.max(jitter or 0, learn.jitter)))
-end
-
 local AXES = { "fwd", "side", "up", "turn" }
 local HELD = { "fwd", "side", "up", "turn", "tilt" }
-
-local function new_input() return { fwd = {}, side = {}, up = {}, turn = { tap = TURN_TAP } } end
 
 local function new_held()
     local h = {}
     for _, axis in ipairs(HELD) do
-        h[axis] = { sign = 0, v = 0, age = 0, down = {} }
+        h[axis] = { sign = 0, v = 0, age = 0 }
     end
     return h
 end
 
+-- A turn is not carried on after another key's repeats, so it aims.
 local function still(c)
-    c.input = new_input()
+    c.keys = held.new({ tap = { turn = TURN_TAP }, carry = { turn = 0 } })
     c.vel = { fwd = 0, side = 0, up = 0, turn = 0 }
     c.held = new_held()
 end
 
--- The terminal repeats only the last key held, so an axis whose key was
--- held when another key came is carried while that other key may yet
--- repeat, and CARRY seconds after its repeats stop: nobody can tell if it
--- is still held. A turn is not carried on, so it aims.
-local CARRY = { fwd = 1, side = 1, up = 1, turn = 0 }
-
-local function slot_live(slot, t, untapped)
-    if not slot.last then return false end
-    local limit = slot.count == 1 and (not untapped and slot.tap or first_hold()) or repeat_hold(slot.jitter)
-    return t - slot.last < limit
-end
-
-local function on_hold(input, axis, sign, t)
-    local slot = input[axis]
-    -- A gap inside a run of repeats that outlived the hold was a stall on
-    -- the way: remember it so the next one is ridden through.
-    if slot.sign == sign and slot.last and slot.count >= 2 and not slot_live(slot, t) and t - slot.last < 0.6 then
-        learn.jitter = math.max(learn.jitter, t - slot.last)
-        slot.last = t - 0.001
-    end
-    if slot.sign == sign and slot_live(slot, t) then
-        local gap = t - slot.last
-        if slot.count == 1 and gap > 0.15 then
-            learn.delay = learn.delay * 0.5 + gap * 0.5
-        elseif slot.count >= 2 then
-            if gap < 0.15 then
-                learn.interval = learn.interval * 0.8 + gap * 0.2
-                learn.jitter = learn.jitter * 0.995
-            end
-            slot.jitter = math.max(slot.jitter or 0, gap)
-        end
-        slot.count = slot.count + 1
-    else
-        slot.count, slot.jitter = 1, nil
-    end
-    slot.sign, slot.last, slot.carried = sign, t, false
-    for _, other in ipairs(AXES) do
-        local o = input[other]
-        if other ~= axis and (slot_live(o, t) or o.carried) then o.carried = true end
-    end
-    input.stream = slot
-end
-
-local function hold_value(input, axis, t)
-    local slot = input[axis]
-    if slot_live(slot, t) then return slot.sign end
-    if slot.carried and input.stream and slot_live(input.stream, t - CARRY[axis], true) then return slot.sign end
-    slot.carried = false
-    return 0
-end
-
--- With releases, a key of `axis` went down: a new press starts a tap, a
--- repeat changes nothing.
+-- With releases, a new press starts a tap.
 local function key_down(a, sign)
-    if a.down[sign] then return end
-    a.down[sign] = true
     a.sign, a.age, a.held = sign, 0, true
 end
 
--- A key was let go: a tap runs out its step, a hold stops, and the other
--- direction takes over if its key is still down.
-local function key_up(a, sign)
-    if not a.down[sign] then return end
-    a.down[sign] = nil
+-- A key was let go: a tap runs out its step, a hold stops, and `other`,
+-- the direction still down, takes over.
+local function key_up(a, sign, other)
     if a.sign ~= sign then return end
-    if a.down[-sign] then
-        a.sign, a.age, a.held = -sign, TAP, true
+    if other ~= 0 then
+        a.sign, a.age, a.held = other, TAP, true
     elseif a.age < TAP then
         a.held = false
     else
@@ -164,17 +98,19 @@ end
 local function press(axis, sign)
     return function(c)
         if ttymap.keymap.releases() then
-            key_down(c.held[axis], sign)
+            if c.keys:down(axis, sign) then key_down(c.held[axis], sign) end
         elseif axis == "tilt" then
             c.pitch = clamp(c.pitch + sign * TILT_STEP, PITCH_MIN, PITCH_MAX)
         else
-            on_hold(c.input, axis, sign, ttymap.now())
+            c.keys:press(axis, sign, ttymap.now())
         end
     end
 end
 
 local function let_go(axis, sign)
-    return function(c) key_up(c.held[axis], sign) end
+    return function(c)
+        if c.keys:up(axis, sign) then key_up(c.held[axis], sign, c.keys:value(axis, ttymap.now())) end
+    end
 end
 
 local function axis_key(id, label, where, axis, sign)
@@ -237,8 +173,9 @@ local function step(c, dt, ground_at)
     local t = ttymap.now()
     local sp = c.speeds[c.speed]
     local step_dt = math.min(dt, 0.1)
+    local repeats = not ttymap.keymap.releases()
     for _, axis in ipairs(AXES) do
-        local target = hold_value(c.input, axis, t)
+        local target = repeats and c.keys:value(axis, t) or 0
         local v = c.vel[axis]
         local rate = (target ~= 0 and v * target >= 0) and 1 / RAMP_UP or 1 / RAMP_DOWN
         if v < target then

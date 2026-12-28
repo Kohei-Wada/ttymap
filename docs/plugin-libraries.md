@@ -22,6 +22,7 @@ any plugin or `init.lua`. Their files carry their own comments.
 | `ttymap.toast`          | `.setup(opts?)` — draws `notify` events; `runtime/init.lua` calls it |
 | `ttymap.attribution`    | `.add(text)` → a credit shown on the attribution line after the map's own until `credit:remove()`; `.list()` — see [Data credits](plugin-host.md#data-credits) |
 | `ttymap.caption`        | `.show(text, seconds?)` / `.clear()` — the caption box behind `ttymap ctl say` |
+| `ttymap.held`           | `.new(opts?)` → keys for a plugin's axes. `:down` / `:up` where the terminal sends releases, `:press` for each press and repeat elsewhere; `:value(axis, t)` → -1, 0 or 1, where the axis is held — see [Held keys](#held-keys) |
 | `ttymap.wire`           | `.seg(out, a, b)` / `.ring(out, pts)` / `.box(out, x0, y0, z0, x1, y1, z1)` add lines to a model's `segments`; `.face(out, pts)` / `.band(out, ring_a, ring_b)` / `.cone(out, ring, tip)` add polygons to its `faces`; `.paint(colors, faces, ...)` fills `face_colors` — see [Models](#models) |
 
 `ttymap.location` resolves "where is the user, in lon/lat" once
@@ -56,6 +57,32 @@ wire.box(s, -1, -2, 0, 1, 2, 1)
 wire.face(f, { { -1, 2, 1 }, { 1, 2, 1 }, { 0, 4, 0.5 } })
 ttymap.map.add_model({ segments = s, faces = f, lon = 139.7, lat = 35.7, alt = 100 })
 ```
+
+## Held keys
+
+`ttymap.held` tells, for a plugin that moves while a key is down,
+whether it still is, on any terminal ([Holding a key](plugin-loops.md#holding-a-key)).
+Without releases, a first press holds for the terminal's repeat delay
+and each repeat a little over its interval, both learned across plugins
+in a session. A key held when another came is carried while the newer
+one repeats, then `carry` seconds more.
+
+```lua
+local keys = require("ttymap.held").new({ tap = { turn = 0.1 }, carry = { turn = 0 } })
+ttymap.register_keybind({
+    id = "go", key = "w",
+    invoke = function()
+        if ttymap.keymap.releases() then keys:down("fwd", 1) else keys:press("fwd", 1, ttymap.now()) end
+    end,
+    on_release = function() keys:up("fwd", 1) end,
+})
+-- each frame: local fwd = keys:value("fwd", ttymap.now())
+```
+
+`tap` is the seconds a first press of the axis holds in place of the
+repeat delay; `carry` defaults to 1. `:down` and `:up` return whether
+the key was newly down or was down; `:forget(axis)` drops a hold seen
+without releases, as when another key rules it out.
 
 ## Settings
 

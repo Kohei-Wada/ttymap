@@ -124,7 +124,8 @@ ttymap.register_keybind({
   protocol (kitty, ghostty, foot, WezTerm, …), not through tmux.
   `ttymap.keymap.releases()` is true once the terminal has sent one,
   which is when the first key is let go; ask it on each press, and
-  where it is false fall back to the presses alone. `on_release` comes
+  where it is false fall back to the presses alone:
+  [`ttymap.held`](plugin-libraries.md#held-keys) does both. `on_release` comes
   only for presses made while it is true.
 - With two keys held, the terminal repeats only the last one pressed,
   but the first one's `on_release` still waits for it to be let go.
