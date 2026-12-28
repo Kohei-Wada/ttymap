@@ -30,7 +30,7 @@ prost-build = "0.14"
 protox = "0.10"
 
 [dev-dependencies]
-criterion = "0.5"
+criterion = "0.8"
 tempfile = "3"
 
 [[bench]]
