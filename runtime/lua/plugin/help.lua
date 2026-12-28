@@ -5,7 +5,8 @@
 -- `ttymap.keymap.list()`, so registration order doesn't matter. What is
 -- new in this version (`ttymap.whats_new`) is a third column where the
 -- window is wide enough; else it goes below two columns, its items side
--- by side as far as they fit; else everything is one column.
+-- by side as far as they fit; else everything is one column. Under the
+-- windows, what the plugins of the ttymap org do and where to find them.
 
 local fmt = require "ttymap.fmt"
 local whats_new = require "ttymap.whats_new"
@@ -45,6 +46,15 @@ local MOUSE = {
 
 local ARROWS = "Left Down Up Right"
 
+local MORE = {
+    title = "Get more plugins",
+    text = {
+        { "Drive a car, ride a dragon, see the wind.", "body" },
+        { "Browse them, and add one in init.lua:", "body" },
+        { URL_PLUGINS, "link" },
+    },
+}
+
 local w = nil -- popup handle while open; nil while closed
 
 local function pad(s, width) return s .. string.rep(" ", width - fmt.width(s)) end
@@ -77,7 +87,7 @@ end
 local focused = { name = "", keys = {} }
 
 -- The sections, `{ title, rows = { { key, label }, ... } }` or
--- `{ title, text = { line, ... } }`, of the left column and of the right one.
+-- `{ title, text = { { line, style }, ... } }`, of the left column and of the right one.
 local function build_sections()
     local list = ttymap.keymap.list()
     local builtin = {}
@@ -124,6 +134,7 @@ local function build_sections()
     local left = {}
     if #focused.keys > 0 then left[1] = { title = focused.name, rows = focused.keys } end
     left[#left + 1] = { title = "windows", rows = windows }
+    left[#left + 1] = MORE
     return left, { { title = "map", rows = map } }
 end
 
@@ -131,7 +142,7 @@ end
 local function column(sections)
     local keyw, width = 0, 0
     for _, section in ipairs(sections) do
-        for _, row in ipairs(section.rows) do
+        for _, row in ipairs(section.rows or {}) do
             keyw = math.max(keyw, fmt.width(row.key))
         end
     end
@@ -141,7 +152,12 @@ local function column(sections)
         local cells = fmt.width(section.title)
         width = math.max(width, cells)
         lines[#lines + 1] = { { { text = section.title, style = "accent" } }, cells }
-        for _, row in ipairs(section.rows) do
+        for _, text in ipairs(section.text or {}) do
+            cells = fmt.width(text[1])
+            width = math.max(width, cells)
+            lines[#lines + 1] = { { { text = text[1], style = text[2] } }, cells }
+        end
+        for _, row in ipairs(section.rows or {}) do
             cells = keyw + 1 + fmt.width(row.label)
             width = math.max(width, cells)
             lines[#lines + 1] = {
@@ -287,7 +303,6 @@ local function build_lines(width)
     for _, link in ipairs({
         { "How to use", URL_USAGE },
         { "Inspired by", URL_MAPSCII },
-        { "More plugins", URL_PLUGINS },
         { "Bugs and PRs", URL_HOME },
     }) do
         add({ { { { text = pad(link[1], 15), style = "body" }, { text = link[2], style = "link" } }, 0 } })

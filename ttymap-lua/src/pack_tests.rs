@@ -3559,6 +3559,7 @@ impl PackVm {
             .filter(|l| {
                 let t = l.trim_start();
                 !(t.is_empty()
+                    || t.ends_with("https://github.com/ttymap")
                     || t.starts_with(['━', '─'])
                     || (t.contains(" failed") || t.contains(" changed"))
                         && t.starts_with(|c: char| c.is_ascii_digit())
@@ -3946,6 +3947,25 @@ fn plugin_window_fits_a_forty_column_terminal() {
     vm.fake_list("{}", "{}");
     vm.open_plugin_window();
     assert_eq!(vm.window_at(36), "▸ ttymap built-in v1.0.0 0 plugins");
+}
+
+#[test]
+fn plugin_window_ends_with_the_org_on_a_row_no_key_selects() {
+    let vm = PackVm::new("w-org");
+    vm.fake_list(&format!("{{ {} }}", package("h/o/r", "")), "{}");
+    vm.open_plugin_window();
+    let window = vm.whole_window_at(80);
+    let last = window.lines().last().unwrap();
+    assert_eq!(last, "  Find more plugins at https://github.com/ttymap");
+    assert_eq!(window.matches("github.com/ttymap").count(), 1, "{window}");
+    assert_eq!(
+        vm.whole_window_at(30).lines().last().unwrap(),
+        "https://github.com/ttymap"
+    );
+    for key in ["<C-n>", "<C-n>", "<C-p>", "<C-p>", "<C-p>"] {
+        vm.press_all(&[key]);
+        assert!(vm.selection().0.contains("▸ "), "{key}: {window}");
+    }
 }
 
 #[test]

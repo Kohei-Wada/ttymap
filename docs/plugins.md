@@ -14,11 +14,11 @@ Most plugins ship with ttymap; the [plugin page](https://kohei-wada.github.io/tt
 | `find` | `/` → find a place among the names on screen, as Vim's `/` does, without the network, flat or 3D. Each name is listed in its map color with what it is, a house number with the nearest named street (`1600 · near Pennsylvania Avenue`, a guess, and none in Japan; the street is matched too); the selected one is shown reversed on the map; Enter flies there. |
 | `geo_quiz` ⬇ [ttymap-geo-quiz](https://github.com/ttymap/ttymap-geo-quiz) | Find a city before time runs out: about 30 s to bring the map's center as close as you can, Enter to answer, then a view of your guess and the city. The score is the total km off, lower is better. Easy mode shows the country. |
 | `geohash` ⬇ [ttymap-geohash](https://github.com/ttymap/ttymap-geohash) | `:` palette → today's [xkcd #426](https://xkcd.com/426/) geohash in your graticule, or any date's in the map center's, from the DJIA opening at geo.crox.net; a marker, the graticule and your distance. |
-| `help` | `?` opens the keys of the focused window, then those of plugins and the map. |
+| `help` | `?` opens the keys of the focused window, then those of plugins and the map, and where to get more plugins. |
 | `here` | `:` palette → find where you are from your IP address and fly there. |
 | `info` | Top right: the center, the cursor, the zoom, the pan speed and bearing, the solar time, the name of the place from the map tiles, and the distance from where you are once *Jump to here* found it. |
 | `minimap` | In 3D, a small flat map bottom left around the camera or the flying aircraft, heading up; `M` shows and hides it: [Minimap](3d-view.md#minimap). |
-| `plugins` | `:` palette → a window with where the loaded plugins come from, their versions, and what failed to install; Enter opens a row, `u` updates, `R` restores. |
+| `plugins` | `:` palette → a window with where the loaded plugins come from, their versions, and what failed to install; Enter opens a row, `u` updates, `R` restores; its last line links the ttymap org. |
 | `quake` ⬇ [ttymap-quake](https://github.com/ttymap/ttymap-quake) | Earthquakes of magnitude 2.5 and more in the past 24 hours, from USGS: markers and a list; it jumps to the strongest. |
 | `satellite` ⬇ [ttymap](https://github.com/Kohei-Wada/ttymap/tree/main/plugins/lua/plugin/satellite) | Where the ISS, Hubble and other satellites are now, from CelesTrak's orbits. In 3D each is a model at its height, about ten cells across far off and true size near. *Toggle satellite* has the id `satellite`. |
 | `scalebar` | Bottom-right scale; in 3D the scale at the screen's center. |

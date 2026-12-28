@@ -118,6 +118,11 @@ fn narrow_help_is_one_column() {
             ": Command palette",
             "i Toggle wiki",
             "",
+            "Get more plugins",
+            "Drive a car, ride a dragon, see the wind.",
+            "Browse them, and add one in init.lua:",
+            "https://github.com/ttymap",
+            "",
             "map",
             "h j k l, arrows Pan",
             "gg Zoom to world",
@@ -127,7 +132,6 @@ fn narrow_help_is_one_column() {
             "ttymap v9.9",
             "How to use https://kohei-wada.github.io/ttymap/docs/usage.html",
             "Inspired by https://github.com/rastapasta/mapscii",
-            "More plugins https://github.com/ttymap",
             "Bugs and PRs https://github.com/Kohei-Wada/ttymap",
             "",
         ]
@@ -140,9 +144,9 @@ fn help_asks_for_two_columns_and_draws_them_side_by_side() {
     assert_eq!(
         rows[1..4],
         [
-            "  windows                        map",
-            "  Tab/S-Tab Cycle focus          h j k l, arrows     Pan",
-            "  :         Command palette      gg                  Zoom to world",
+            "  windows                                        map",
+            "  Tab/S-Tab Cycle focus                          h j k l, arrows     Pan",
+            "  :         Command palette                      gg                  Zoom to world",
         ]
     );
     // As wide as the columns; a longer link is cut on a narrow screen.
@@ -242,11 +246,12 @@ fn wide_help_puts_what_is_new_in_a_third_column() {
             "Tab/S-Tab Cycle focus h j k l, arrows Pan",
             ": Command palette gg Zoom to world Cars to drive",
             "Drag / Scroll Pan / zoom Add ttymap-cars to ttymap.pack",
-            "Right / C-Left drag Turn, tilt in 3D",
-            "Tunnels",
-            "Dashes from a dark mouth",
+            "Get more plugins Right / C-Left drag Turn, tilt in 3D",
+            "Drive a car, ride a dragon, see the wind. Tunnels",
+            "Browse them, and add one in init.lua: Dashes from a dark mouth",
         ]
     );
+    assert_eq!(rows[8], "https://github.com/ttymap");
     // The release link sits with What's new, and only there.
     let link = "https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0";
     assert_eq!(rows.iter().filter(|r| r.contains(link)).count(), 1);
@@ -276,7 +281,10 @@ fn help_has_a_blank_row_and_two_blank_columns_inside_the_border() {
 fn without_lines_help_is_two_columns_with_the_wider_gap() {
     let (_, rows) = help_at("9.10.1", ON_THE_MAP, PAN, None);
     assert!(!rows.iter().any(|r| r.contains("new")), "{rows:#?}");
-    assert_eq!(rows[1], "  windows                        map");
+    assert_eq!(
+        rows[1],
+        "  windows                                        map"
+    );
 }
 
 /// The layout at `width`: 3 columns, 2 with What's new in `k` columns
@@ -395,7 +403,7 @@ fn every_width_fits(focused: &str, list: &str) -> Vec<(usize, usize)> {
 fn help_fits_at_every_width_and_falls_back_to_fewer_columns() {
     assert_eq!(
         every_width_fits(ON_THE_MAP, PAN),
-        [(1, 0), (2, 1), (2, 2), (2, 3), (3, 0)]
+        [(1, 0), (2, 2), (2, 3), (3, 0)]
     );
 }
 
@@ -410,16 +418,21 @@ fn help_fits_with_a_long_key_binding() {
 }
 
 #[test]
-fn narrow_help_says_what_is_new_right_after_the_windows() {
+fn narrow_help_says_what_is_new_right_after_the_windows_and_the_org() {
     let (_, rows) = help_at("9.9.0", ON_THE_MAP, PAN, Some(40));
     let rows = squeezed(&rows);
     assert_eq!(
-        rows[..17],
+        rows[..22],
         [
             "",
             "windows",
             "Tab/S-Tab Cycle focus",
             ": Command palette",
+            "",
+            "Get more plugins",
+            "Drive a car, ride a dragon, see the wind.",
+            "Browse them, and add one in init.lua:",
+            "https://github.com/ttymap",
             "",
             "What's new in 9.9.0",
             "",
@@ -435,7 +448,7 @@ fn narrow_help_says_what_is_new_right_after_the_windows() {
             "https://github.com/Kohei-Wada/ttymap/releases/tag/v9.9.0",
         ]
     );
-    assert_eq!(rows[18], "map");
+    assert_eq!(rows[23], "map");
 }
 
 #[test]

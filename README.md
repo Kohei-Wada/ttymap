@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/5cd2ad02-5a60-452e-8fff-a2ceb39839d2
 - **Map**: OpenStreetMap in braille dots, moved with Vim keys or the mouse.
 - **3D**: press `3` for terrain out to the horizon and buildings at their real heights.
 - **Flight**: press `f` and fly an airliner, a fighter, a drone or a space shuttle over any place on Earth.
-- **Plugins**: live aircraft, satellites, earthquakes and more, all written in Lua, as yours can be. [More to add](#more-plugins).
+- **Plugins**: live aircraft, satellites, earthquakes and more, all written in Lua, as yours can be. [More to add](#get-more-plugins).
 - **Remote control**: a script or an AI agent can drive a running map with `ttymap ctl`.
 
 ## Install
@@ -38,9 +38,9 @@ Binaries for macOS, Windows and other Linux, and building from source: [Install]
 | `:` | Every command |
 | `?` / `q` | Help with every key / quit |
 
-## More plugins
+## Get more plugins
 
-These, from the [ttymap org](https://github.com/ttymap), do not come with ttymap:
+Drive a car, ride a dragon, see the wind: browse the [ttymap org](https://github.com/ttymap). Some to start with:
 
 - [ttymap-directions](https://github.com/ttymap/ttymap-directions): a route by car, bicycle, on foot or by train and bus, its turns, and a flight along it.
 - [ttymap-cars](https://github.com/ttymap/ttymap-cars): a red coupe, a wedge, a kei truck, a city bus and a formula car to drive through the streets and over the bridges.

@@ -23,6 +23,7 @@ local HEIGHT = 200
 local LINGER_S = 2
 -- Commits shown under an updated package until it is opened.
 local LOG_LINES = 3
+local URL_PLUGINS = "https://github.com/ttymap"
 
 local SECTIONS = { "Failed", "Working", "Updated", "Installed", "Loaded", "Not loaded" }
 
@@ -506,9 +507,13 @@ local function build_items(width)
             if mine_now and mine_now.line == 0 and #lines > 1 then last = #items end
         end
     end
-    while #items < tallest do
+    while #items + 2 < tallest do
         other({})
     end
+    other({})
+    local more = { span("Find more plugins at ", "muted"), span(URL_PLUGINS, "link") }
+    if cols.margin + columns(more[1].text .. URL_PLUGINS) > cols.width then table.remove(more, 1) end
+    other(row(cols, more))
     tallest = #items
     -- The selection stays on its source as that moves between sections.
     if not at then
