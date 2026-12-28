@@ -136,14 +136,27 @@ local function log(p, from, to)
     return lines
 end
 
+-- The row a following package had while the user pinned it is read no more.
+local function drop_pinned(p)
+    local path = lock.path()
+    local packages = lock.read(path)
+    if not packages or not packages[p.id] then return end
+    packages[p.id] = nil
+    local ok, err = lock.write(packages, path)
+    if not ok then ttymap.log.warn("pack: cannot write " .. lock.name() .. ": " .. tostring(err)) end
+end
+
 -- Read again for every package: another ttymap may have written since.
 local function write_lock(p, commit)
     local packages, err = lock.read(lock.path(p))
     if not packages then return nil, err end
-    local entry = packages[p.id]
-    if lock.matches(entry, p, commit) then return true end
-    packages[p.id] = { source = p.source, version = p.version, commit = commit }
-    return lock.write(packages, lock.path(p))
+    if not lock.matches(packages[p.id], p, commit) then
+        packages[p.id] = { source = p.source, version = p.version, commit = commit }
+        local ok, write_err = lock.write(packages, lock.path(p))
+        if not ok then return nil, write_err end
+    end
+    if p.follows then drop_pinned(p) end
+    return true
 end
 
 -- `text` on one line, without the credentials of a URL in it.
