@@ -981,6 +981,39 @@ mod tests {
         }
     }
 
+    /// A lane that holds each tile it is asked for until [`Self::release`]:
+    /// the fixture for its key, an empty tile for the rest.
+    #[derive(Clone)]
+    struct HeldLane {
+        tx: mpsc::Sender<(TileKey, Weighed)>,
+        held: Arc<std::sync::Mutex<Vec<TileKey>>>,
+        fixture: (TileKey, Arc<Vec<u8>>),
+    }
+    impl HeldLane {
+        fn release(&self) {
+            for key in std::mem::take(&mut *self.held.lock().unwrap()) {
+                let bytes: &[u8] = if key == self.fixture.0 {
+                    &self.fixture.1
+                } else {
+                    &[]
+                };
+                let _ = self.tx.send((key, decode::decode(bytes).into()));
+            }
+        }
+    }
+    impl TileFetchLane for HeldLane {
+        fn enqueue(&self, key: &TileKey, _: TilePriority) {
+            self.held.lock().unwrap().push(key.clone());
+        }
+        fn update_view(&self, _: &dyn PriorityFn<TileKey, TilePriority>) {}
+        fn attribution(&self) -> &str {
+            "held"
+        }
+        fn is_idle(&self) -> bool {
+            self.held.lock().unwrap().is_empty()
+        }
+    }
+
     fn shinjuku(view3d: Option<View3d>) -> Viewport {
         Viewport {
             aspect: 1.0,
@@ -2200,12 +2233,12 @@ mod tests {
         }));
         for vp in [shinjuku(None), tilted] {
             let (tx, rx) = mpsc::channel();
-            let lane = SlowLane {
-                tx: std::sync::Mutex::new(tx),
-                busy: Default::default(),
+            let lane = HeldLane {
+                tx,
+                held: Default::default(),
                 fixture: (key.clone(), Arc::new(bytes.clone())),
             };
-            let cache = MapStore::new(Box::new(lane), rx, 4096, usize::MAX, None);
+            let cache = MapStore::new(Box::new(lane.clone()), rx, 4096, usize::MAX, None);
             let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
             let mut pipeline = RenderPipeline::new(cache, styler, "en".into(), 200, 120);
 
@@ -2218,9 +2251,9 @@ mod tests {
                 &Default::default(),
                 0.0,
                 Duration::from_secs(20),
-                |d| {
+                |_| {
                     waits += 1;
-                    std::thread::sleep(d);
+                    lane.release();
                 },
             );
             let frame = frame.unwrap();
