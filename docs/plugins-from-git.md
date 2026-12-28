@@ -163,5 +163,8 @@ moved it. While the window is open, what it shows is not also a toast.
 
 The exact commits are recorded in `pack-lock.json` next to your
 `init.lua`. Keep both in your dotfiles and another machine installs the
-same commits. When something fails, run `ttymap --log` to see what git
+same commits. The row of a plugin you no longer declare stays, so one
+commented out keeps its commit; delete it by hand if you like. A default
+plugin whose `version` you drop loses its row the next time it is fetched.
+When something fails, run `ttymap --log` to see what git
 said.
