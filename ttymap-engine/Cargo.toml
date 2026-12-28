@@ -27,7 +27,7 @@ sha2 = "0.10"
 
 [build-dependencies]
 prost-build = "0.14"
-protox = "0.9"
+protox = "0.10"
 
 [dev-dependencies]
 criterion = "0.5"
