@@ -6,6 +6,9 @@
 local M = {}
 
 M.lines = {
+    ["0.19.0"] = {
+        { "Wind on the map", "ttymap-weather: add it to ttymap.pack in init.lua" },
+    },
     ["0.18.0"] = {
         { "Drive through tunnels", "A car goes through a road tunnel, lit inside" },
         { "Shadows", "An aircraft or a car lays its shadow below it" },
