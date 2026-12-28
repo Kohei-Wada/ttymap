@@ -270,7 +270,7 @@ fn to_json(value: &mlua::Value, depth: usize) -> mlua::Result<serde_json::Value>
             }
         }
         mlua::Value::String(s) => Ok(serde_json::Value::String(s.to_str()?.to_owned())),
-        mlua::Value::Table(t) if depth >= MAX_DEPTH => Err(mlua::Error::external(format!(
+        mlua::Value::Table(_) if depth >= MAX_DEPTH => Err(mlua::Error::external(format!(
             "ttymap.json.stringify: table nested deeper than {MAX_DEPTH} (a cycle?)"
         ))),
         mlua::Value::Table(t) => table_to_json(t, depth + 1),
