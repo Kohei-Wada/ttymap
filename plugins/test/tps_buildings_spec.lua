@@ -281,6 +281,36 @@ describe("buildings", function()
         assert(last_follow.alt <= model.alt + 4 - 2 - 0.5 + 1e-6, last_follow.alt - model.alt)
     end)
 
+    it("out from under a low deck the chase camera keeps under it and rises without a jump", function()
+        stub.prelude()
+        stub.plugin()
+        tps.setup({})
+        stub.drone()
+        stub.deck()
+        choose("Drone")
+        tick()
+        deck(model.alt + 4)
+        ticks(5)
+        local under = last_follow.alt
+        local function smooth(n)
+            local before = last_follow.alt
+            for _ = 1, n do
+                tick(1 / 60)
+                assert(math.abs(last_follow.alt - before) < 0.5, last_follow.alt - before)
+                before = last_follow.alt
+            end
+        end
+        -- Out from under it, the camera behind still under it stays there.
+        stub.behind()
+        behind(model.alt + 4)
+        smooth(10)
+        assert(last_follow.alt <= model.alt + 4 - 2 - 0.5 + 1e-6, last_follow.alt - model.alt)
+        view.deck = function() return false end
+        smooth(30)
+        ticks(30)
+        assert(last_follow.alt > under + 2, last_follow.alt - under)
+    end)
+
     it("the chase camera comes in short of a tower behind and goes back out", function()
         stub.prelude()
         stub.plugin()

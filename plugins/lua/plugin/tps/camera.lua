@@ -110,14 +110,15 @@ end
 -- the floor is the ground, roof or deck nearest in height to the one
 -- before, a deck only where its slab is not over that; the ceiling the
 -- underside of a deck over the aircraft, nearest the one before while it
--- goes on. There, below the ceiling, whatever the eye at `alt` is over
--- is floor too. In a tunnel from the floor before, its floor is the
--- floor and its roof the ceiling.
-local STEP, STEPS = 2, 16
+-- goes on, else at the eye a deck's underside within SEED_NEAR m of
+-- `seed`, its ceiling before. There, below the ceiling, whatever the eye
+-- at `alt` is over is floor too. In a tunnel from the floor before, its
+-- floor is the floor and its roof the ceiling.
+local STEP, STEPS, SEED_NEAR = 2, 16, 1
 -- Metres from a tunnel's floor to its roof, as `ttymap.world` has it, and
 -- how far over the floor before a tunnel's is looked for.
 local TUNNEL_ROOF, TUNNEL_REACH = 5, 1.2
-local function stand(at, heading, back, alt)
+local function stand(at, heading, back, alt, seed)
     local fallback = ttymap.world.elevation(at.lon, at.lat) or 0
     local floor, ceiling = at.alt, nil
     local n = math.min(STEPS, math.ceil(back / STEP))
@@ -148,6 +149,12 @@ local function stand(at, heading, back, alt)
         if bore then over = bore + TUNNEL_ROOF end
         floor, ceiling = best, over
         all = { ground, roof or ground, table.unpack(tops) }
+        if i == n and not ceiling and seed then
+            for _, t in ipairs(tops) do
+                local u = t - plane.DECK_DEPTH
+                if u > floor and math.abs(u - seed) < SEED_NEAR then ceiling = u end
+            end
+        end
     end
     ceiling = ceiling or math.huge
     for _, h in ipairs(all) do
@@ -267,14 +274,22 @@ function M.chase(c, e, craft, cockpit, rung, frame, p, dt)
     -- No higher over what the aircraft is on than its own eye needs.
     local clear = math.max(0, math.min(EYE_CLEAR, at.alt - stand(at, heading, 0, at.alt)))
     local lon, lat = move(at.lon, at.lat, heading, -back)
-    local under, top = stand(at, heading, back, at.alt + rise)
+    local under, top = stand(at, heading, back, at.alt + rise, c.ceiling)
     if at.alt + rise < under + clear then
         rise = math.min(dist, under + clear - at.alt)
         back = math.sqrt(dist * dist - rise * rise)
         lon, lat = move(at.lon, at.lat, heading, -back)
-        under, top = stand(at, heading, back, at.alt + rise)
+        under, top = stand(at, heading, back, at.alt + rise, c.ceiling)
     end
-    local eye_alt = math.min(math.max(at.alt + rise, under + clear), top - DECK_CLEAR)
+    c.ceiling = top < math.huge and top or nil
+    local free, cap = math.max(at.alt + rise, under + clear), top - DECK_CLEAR
+    -- Out from under a deck it rises over PULL_OUT seconds, not in one step.
+    if c.cap and cap > c.cap then
+        c.cap = c.cap + (1 - math.exp(-math.min(dt, 0.2) / PULL_OUT)) * (math.min(cap, free) - c.cap)
+        if c.cap < math.min(cap, free) - 0.01 then cap = c.cap end
+    end
+    c.cap = cap < free and cap or nil
+    local eye_alt = math.max(math.min(free, cap), math.min(under + clear, top - DECK_CLEAR))
     if dist > 0 then down = math.deg(math.atan(eye_alt - at.alt, back)) end
     local eye = frame:eye()
     if eye then
