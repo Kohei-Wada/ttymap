@@ -11,8 +11,8 @@
 # commented out with the reason.
 ttymap/ttymap-hello 80e07a4a1a5bc6201808ffabc60a37202146406b
 ttymap/ttymap-aircraft 99cca5367a4889efacbf72272f86b84ca5493e8e
-ttymap/ttymap-geo-quiz fcaf7212bb1ee13d2ac06c98df9ad38d183f8594
-ttymap/ttymap-geohash ff0a7616dae23aa9374e4a0f5755deb87a9887ce
-ttymap/ttymap-quake eb7fecf9b6890da4eba0d643152f6f2f2495a6df
-ttymap/ttymap-terminator eb8c31bb63eb27901285778c6e6781bbc4644953
+ttymap/ttymap-geo-quiz 5d4893631a88a930a6be85e30fef3c523868c0b9
+ttymap/ttymap-geohash 8c695cfaf682405271d5d61ec9019bcd76afe63c
+ttymap/ttymap-quake 848d308fc685cec7f61f3d4ac00cfe5a73c49ad6
+ttymap/ttymap-terminator 840c0de3891973d5f98ac46a52aacabf89721e00
 ttymap/ttymap-wiki 6474a57dd0abb7b3059eb68ebb4b8ac598853bc2

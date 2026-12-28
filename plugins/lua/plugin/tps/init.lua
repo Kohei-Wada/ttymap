@@ -481,6 +481,7 @@ function M.setup(opts)
     })
 
     ttymap.register_palette_command({
+        id = "tps_fly",
         label = "Fly",
         invoke = function()
             local all = fleet()
@@ -511,6 +512,7 @@ function M.setup(opts)
     })
 
     ttymap.register_palette_command({
+        id = "tps_look_back_toggle",
         label = "Flight: look back",
         invoke = function()
             look_back = not look_back

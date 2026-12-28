@@ -26,22 +26,22 @@ return {
     {
         id = "github.com/ttymap/ttymap-geo-quiz",
         source = "ttymap/ttymap-geo-quiz",
-        version = "v2.1.0",
+        version = "v2.2.0",
     },
     {
         id = "github.com/ttymap/ttymap-geohash",
         source = "ttymap/ttymap-geohash",
-        version = "v1.0.0",
+        version = "v1.1.0",
     },
     {
         id = "github.com/ttymap/ttymap-quake",
         source = "ttymap/ttymap-quake",
-        version = "v1.0.0",
+        version = "v1.1.0",
     },
     {
         id = "github.com/ttymap/ttymap-terminator",
         source = "ttymap/ttymap-terminator",
-        version = "v1.0.1",
+        version = "v1.1.0",
     },
     {
         id = "github.com/ttymap/ttymap-wiki",
