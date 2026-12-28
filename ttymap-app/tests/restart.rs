@@ -69,10 +69,9 @@ impl Pty {
     fn raw(&self) -> bool {
         // SAFETY: termios is plain data, filled by tcgetattr.
         let mut t: libc::termios = unsafe { std::mem::zeroed() };
-        assert_eq!(
-            unsafe { libc::tcgetattr(self.slave.as_raw_fd(), &mut t) },
-            0
-        );
+        // macOS refuses tcgetattr on this slave after a restart; the master reads the same modes.
+        let rc = unsafe { libc::tcgetattr(self.master.as_raw_fd(), &mut t) };
+        assert_eq!(rc, 0, "tcgetattr: {}", std::io::Error::last_os_error());
         t.c_lflag & (libc::ICANON | libc::ECHO) == 0
     }
 

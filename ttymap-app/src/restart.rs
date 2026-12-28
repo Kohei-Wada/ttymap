@@ -59,6 +59,7 @@ impl View {
         ]
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn encode(&self) -> String {
         let mut words = vec![self.lon, self.lat, self.zoom, self.heading];
         if let Some((pitch, fov, roll)) = self.view3d {
