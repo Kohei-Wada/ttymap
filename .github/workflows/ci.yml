@@ -86,6 +86,23 @@ jobs:
             done
           done
 
+  # Builds against the committed Cargo.lock with the toolchain
+  # `rust-version` names, so a dependency update that raises it fails here.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read rust-version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo check --workspace --all-targets --locked
+
   # Loads the organization's plugins at the commits pinned in
   # .github/org-plugins.txt, fails on an error they raise, and runs
   # the tests that check them from here.
