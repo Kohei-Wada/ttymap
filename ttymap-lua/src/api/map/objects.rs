@@ -274,7 +274,7 @@ pub(super) fn new_marks(
     t: &Table,
 ) -> mlua::Result<(Arc<[UserMark]>, Vec<ObjectColor>)> {
     let mut dark = None;
-    let mut names: Vec<(mlua::String, ObjectColor)> = Vec::new();
+    let mut names: Vec<(mlua::LuaString, ObjectColor)> = Vec::new();
     let mut marks = Vec::with_capacity(t.raw_len());
     let mut colors = Vec::with_capacity(t.raw_len());
     for (n, item) in t.sequence_values::<mlua::Value>().enumerate() {
@@ -287,7 +287,7 @@ pub(super) fn new_marks(
         let (mut lon, mut lat, mut alt, mut sea) = (None, None, 0.0, false);
         let (mut glyph, mut label) = (None, None);
         let mut color = ObjectColor::Name("accent".into());
-        for pair in item.pairs::<mlua::String, mlua::Value>() {
+        for pair in item.pairs::<mlua::LuaString, mlua::Value>() {
             let (key, value) = pair?;
             let text = |value: &mlua::Value| match value {
                 mlua::Value::String(s) => Ok(s.to_str()?.to_string()),

@@ -125,7 +125,7 @@ where
     table.set(
         "anchored_width",
         scope.create_function(
-            |_, (_, anchor, rows_in): (mlua::Table, mlua::String, u16)| {
+            |_, (_, anchor, rows_in): (mlua::Table, mlua::LuaString, u16)| {
                 let anchor = anchor_from_str("anchored_width", &anchor)?;
                 Ok(cell.borrow().anchored_width(anchor, rows_in))
             },
@@ -135,7 +135,7 @@ where
     // `anchor` down to the farthest text drawn there so far this frame.
     table.set(
         "anchored_rows",
-        scope.create_function(|_, (_, anchor): (mlua::Table, mlua::String)| {
+        scope.create_function(|_, (_, anchor): (mlua::Table, mlua::LuaString)| {
             let anchor = anchor_from_str("anchored_rows", &anchor)?;
             Ok(cell.borrow().anchored_rows(anchor))
         })?,
@@ -332,7 +332,7 @@ const ANCHORS: &[&str] = &[
 /// Parse a Lua-side anchor keyword. Hyphenated form matches the
 /// `layout.anchor` convention used elsewhere in the bridge. Anything
 /// else is an error.
-fn anchor_from_str(what: &str, s: &mlua::String) -> mlua::Result<Anchor> {
+fn anchor_from_str(what: &str, s: &mlua::LuaString) -> mlua::Result<Anchor> {
     match &*s.as_bytes() {
         b"top-left" | b"topleft" => Ok(Anchor::TopLeft),
         b"top-right" | b"topright" => Ok(Anchor::TopRight),
@@ -378,7 +378,7 @@ fn resolve_keyword(
     lua: &Lua,
     what: &str,
     p: &MapApi<'_>,
-    keyword: &mlua::String,
+    keyword: &mlua::LuaString,
 ) -> mlua::Result<Color> {
     let name = keyword.to_str()?;
     if let Some(color) = hex_color(lua, what, &name)? {
@@ -428,7 +428,7 @@ fn point(
         mlua::Table,
         f64,
         f64,
-        mlua::String,
+        mlua::LuaString,
         Option<mlua::Value>,
         Option<mlua::Table>,
     ),
@@ -482,9 +482,9 @@ fn text_anchored(
     cell: &RefCell<&mut MapApi<'_>>,
     (_self, anchor, rows_in, text, color_arg, opts): (
         mlua::Table,
-        mlua::String,
+        mlua::LuaString,
         u16,
-        mlua::String,
+        mlua::LuaString,
         Option<mlua::Value>,
         Option<mlua::Table>,
     ),
@@ -532,7 +532,7 @@ fn label(
         mlua::Table,
         f64,
         f64,
-        mlua::String,
+        mlua::LuaString,
         Option<mlua::Value>,
         Option<mlua::Table>,
     ),
@@ -556,7 +556,7 @@ fn text_at(
         mlua::Table,
         u16,
         u16,
-        mlua::String,
+        mlua::LuaString,
         Option<mlua::Value>,
         Option<mlua::Table>,
     ),
@@ -1200,6 +1200,19 @@ mod tests {
         assert!(!reversed(1, 1) && !reversed(8, 1));
         assert_eq!(buf[(9, 2)].symbol(), "c");
         assert!(!reversed(7, 2));
+    }
+
+    #[test]
+    fn text_at_takes_a_cell_from_a_division_that_comes_out_whole() {
+        let (mut buf, area, frame, theme) = fixture(10, 3);
+        let mut sink = Overlays::default();
+        let mut api = MapApi::new(&mut buf.grid, area, &frame, &theme, None, &mut sink);
+        with_map(&mut api, |lua| {
+            lua.load(r#"map:text_at(8 / 2, 2 / 2, "x")"#).exec()
+        })
+        .expect("a float with no fraction is a cell");
+        buf.show();
+        assert_eq!(buf[(4, 1)].symbol(), "x");
     }
 
     /// `map:show_ui()` reflects the host's active chrome visibility,

@@ -72,7 +72,7 @@ fn array_marker(lua: &mlua::Lua) -> mlua::Result<mlua::Table> {
 }
 
 fn is_array_marker(mt: &mlua::Table) -> bool {
-    matches!(mt.raw_get::<Option<mlua::String>>("__name"), Ok(Some(n)) if n == ARRAY_MARKER)
+    matches!(mt.raw_get::<Option<mlua::LuaString>>("__name"), Ok(Some(n)) if n == ARRAY_MARKER)
 }
 
 /// Recursive translation of a `serde_json::Value` into a
@@ -349,7 +349,7 @@ fn table_to_json(table: &mlua::Table, depth: usize) -> mlua::Result<serde_json::
 
     if is_pure_object {
         let mut map = serde_json::Map::with_capacity(int_count + (has_string_key as usize));
-        for pair in table.clone().pairs::<mlua::String, mlua::Value>() {
+        for pair in table.clone().pairs::<mlua::LuaString, mlua::Value>() {
             let (k, v) = pair?;
             map.insert(k.to_str()?.to_owned(), to_json(&v, depth)?);
         }
