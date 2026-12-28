@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check the recording
         if: env.RECORDING != ''
         run: test -f "$RECORDING" || { echo "::error::no $RECORDING in the repo"; exit 1; }
@@ -43,7 +43,7 @@ jobs:
       # A new recording starts from the last film's tiles. Each run saves
       # its own entry.
       - name: Restore the tiles
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/xdg/cache
           key: film-tiles-${{ hashFiles(inputs.recording || 'films/tokyo.sh') }}-${{ github.run_id }}
@@ -98,7 +98,7 @@ jobs:
             echo "| film | $(du -h "film/$name.mp4" | cut -f1) |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: film-${{ env.NAME }}
           path: |
