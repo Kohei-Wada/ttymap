@@ -48,6 +48,7 @@ jobs:
       # ttymap-engine (216 unit tests, every clippy lint inside the
       # engine, every rustfmt diff). CI must check both crates.
       - name: Format check
+        if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
 
       - name: Clippy
