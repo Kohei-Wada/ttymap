@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use lru::LruCache;
 
@@ -13,7 +14,7 @@ use super::cover::Cover;
 use super::globe;
 use super::scene::{self, Scene, Shape, Way};
 use super::{GridSource, StandInSource};
-use crate::map::terrain::grid::Grid;
+use crate::map::terrain::grid::{Grid, N};
 use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
 
@@ -31,6 +32,14 @@ const KEPT_GRID_BYTES: usize = 8 << 20;
 pub(super) const FAR_COVERS: usize = 24;
 /// Stand-in scenes kept: a frame's near and mid tiles.
 const STAND_INS: usize = 64;
+/// How many times a frame's budget it may spend reading grids: each is
+/// cheap, and without them nothing stands on the ground.
+const GRID_BUDGETS: u32 = 4;
+/// Provisional grids kept to draw while a frame has no time to read them.
+const DRAFTS: usize = 256;
+
+/// A kept full scene with its cover and grid, if kept too.
+pub(super) type Held = (Arc<Scene>, Option<Arc<Cover>>, Option<Arc<Grid>>);
 
 /// What the far ground reads from a low-zoom vector tile.
 pub(super) struct FarCover {
@@ -63,6 +72,25 @@ pub(super) struct TileStore {
     stand_ins: LruCache<TileKey, StandIn>,
     /// The tiles what was drawn since [`Self::take_used`] is built from.
     used: HashSet<TileKey>,
+    /// When the frame being drawn stops building, and how many builds
+    /// it has made: at least one, so that the frames after finish.
+    until: Option<(Instant, Instant)>,
+    built: usize,
+    grids_read: usize,
+    /// The tiles whose scene, cover, stand-in, globe tile or far cover
+    /// the frame put off.
+    put_off: HashSet<TileKey>,
+    /// The tiles whose grid the frame drew without reading it.
+    grids_put_off: HashSet<TileKey>,
+    /// Grids the frame had no time to read, and those the frame before
+    /// had: each gets a turn before any is read again.
+    owed: HashSet<TileKey>,
+    owed_before: HashSet<TileKey>,
+    /// Grids read since every one owed had its turn, not kept: their
+    /// elevation is on its way.
+    tried: HashSet<TileKey>,
+    /// The last provisional grid of each tile, drawn while it is put off.
+    drafts: LruCache<TileKey, Arc<Grid>>,
 }
 
 impl TileStore {
@@ -78,6 +106,66 @@ impl TileStore {
             globe_tiles: LruCache::new(NonZeroUsize::new(256).expect("nonzero")),
             stand_ins: LruCache::new(NonZeroUsize::new(STAND_INS).expect("nonzero")),
             used: HashSet::new(),
+            until: None,
+            built: 0,
+            grids_read: 0,
+            put_off: HashSet::new(),
+            grids_put_off: HashSet::new(),
+            owed: HashSet::new(),
+            owed_before: HashSet::new(),
+            tried: HashSet::new(),
+            drafts: LruCache::new(NonZeroUsize::new(DRAFTS).expect("nonzero")),
+        }
+    }
+
+    /// Start a frame that builds for at most `budget`, or with none
+    /// all it needs: what it has no time for is drawn from what is
+    /// kept, or left out, and built in the frames after.
+    pub(super) fn begin(&mut self, budget: Option<Duration>) {
+        let now = Instant::now();
+        self.until = budget.map(|b| (now + b, now + b * GRID_BUDGETS));
+        self.built = 0;
+        self.grids_read = 0;
+        self.put_off.clear();
+        self.grids_put_off.clear();
+        self.owed_before = std::mem::take(&mut self.owed);
+        if self.owed_before.is_empty() {
+            self.tried.clear();
+        }
+    }
+
+    /// Whether the frame has no time left to build.
+    fn spent(&self) -> bool {
+        self.built > 0 && self.until.is_some_and(|(t, _)| Instant::now() >= t)
+    }
+
+    /// Whether the frame has no time left to read grids.
+    fn grids_spent(&self) -> bool {
+        self.grids_read > 0 && self.until.is_some_and(|(_, t)| Instant::now() >= t)
+    }
+
+    /// The tiles the frame put off building from, and those whose grid
+    /// it drew without reading.
+    pub(super) fn put_off(&self) -> (&HashSet<TileKey>, &HashSet<TileKey>) {
+        (&self.put_off, &self.grids_put_off)
+    }
+
+    /// Whether the frame put off a build the next one may make.
+    pub(super) fn unfinished(&self) -> bool {
+        !self.put_off.is_empty() || !self.owed.is_empty()
+    }
+
+    /// Ask for tile `key` without building from it, putting the build
+    /// off if it is in.
+    fn put_off_tile(
+        &mut self,
+        key: &TileKey,
+        tile: &mut impl FnMut(&TileKey, &mut dyn FnMut(&DecodedTile)),
+    ) {
+        let mut came = false;
+        tile(key, &mut |_| came = true);
+        if came {
+            self.put_off.insert(key.clone());
         }
     }
 
@@ -139,15 +227,55 @@ impl TileStore {
         self.scenes.contains(&(key.clone(), false))
     }
 
+    /// The full scene of tile `key` with its cover and grid, while a
+    /// frame with a budget keeps them: drawn in place of finer tiles it
+    /// had no time to build.
+    pub(super) fn held(&mut self, key: &TileKey) -> Option<Held> {
+        self.until?;
+        let scene = self.scenes.get(&(key.clone(), false))?.0.clone();
+        self.used.insert(key.clone());
+        let grid = self.grids.peek(key).cloned();
+        Some((scene, self.covers.get(key).cloned(), grid))
+    }
+
     /// The terrain grid of tile `key`, kept unless provisional.
     pub(super) fn grid(&mut self, key: &TileKey, source: &mut GridSource<'_>) -> Option<Arc<Grid>> {
         if let Some(g) = self.grids.get(key) {
             return Some(g.clone());
         }
-        let g = Arc::new(source(key)?);
+        let budget = self.until.is_some();
+        if budget {
+            let had_turn = self.tried.contains(key);
+            if self.grids_spent() || (had_turn && !self.owed_before.is_empty()) {
+                if !had_turn {
+                    self.owed.insert(key.clone());
+                }
+                self.grids_put_off.insert(key.clone());
+                if let Some(g) = self.drafts.get(key) {
+                    return Some(g.clone());
+                }
+                let g = Arc::new(self.borrowed(key)?);
+                self.drafts.put(key.clone(), g.clone());
+                return Some(g);
+            }
+            self.grids_read += 1;
+        }
+        let Some(g) = source(key) else {
+            if budget {
+                self.tried.insert(key.clone());
+            }
+            return None;
+        };
+        let g = Arc::new(g);
         if g.provisional {
+            if budget {
+                self.tried.insert(key.clone());
+                self.drafts.put(key.clone(), g.clone());
+            }
             return Some(g);
         }
+        self.tried.remove(key);
+        self.drafts.pop(key);
         self.grid_bytes += g.bytes();
         self.grids.put(key.clone(), g.clone());
         while self.grid_bytes > KEPT_GRID_BYTES {
@@ -156,6 +284,50 @@ impl TileStore {
             };
             self.grid_bytes -= old.bytes();
         }
+        Some(g)
+    }
+
+    /// A grid for tile `key` sampled from the kept grids of the tile
+    /// it is part of, at most three zooms up, or of all its parts one
+    /// or two zooms down: drawn, not kept, while it is put off.
+    fn borrowed(&self, key: &TileKey) -> Option<Grid> {
+        let w = N + 1;
+        let corner = |k: usize| [(k % w) as f32 / N as f32, (k / w) as f32 / N as f32];
+        let up = (1..=3.min(key.z)).find_map(|d| {
+            let g = self.grids.peek(&key.ancestor(d))?;
+            let (ox, oy) = key.offset_in_ancestor(d);
+            let s = (1u32 << d) as f32;
+            Some(
+                (0..w * w)
+                    .map(|k| {
+                        let [u, v] = corner(k);
+                        g.at([(ox as f32 + u) / s, (oy as f32 + v) / s])
+                    })
+                    .collect::<Vec<f32>>(),
+            )
+        });
+        let h = up.or_else(|| {
+            (1..=2).find_map(|d| {
+                let n = 1i32 << d;
+                let parts = (0..n * n)
+                    .map(|p| {
+                        let k = TileKey::new(key.z + d, n * key.x + p % n, n * key.y + p / n);
+                        self.grids.peek(&k)
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(
+                    (0..w * w)
+                        .map(|k| {
+                            let [u, v] = corner(k).map(|c| n as f32 * c);
+                            let (i, j) = ((u as i32).min(n - 1), (v as i32).min(n - 1));
+                            parts[(j * n + i) as usize].at([u - i as f32, v - j as f32])
+                        })
+                        .collect(),
+                )
+            })
+        })?;
+        let mut g = Grid::new(h);
+        g.provisional = true;
         Some(g)
     }
 
@@ -177,6 +349,10 @@ impl TileStore {
         if let Some((s, _)) = self.scenes.get(&at) {
             return Some(s.clone());
         }
+        if self.spent() {
+            self.put_off_tile(key, tile);
+            return None;
+        }
         let mut built = None;
         tile(key, &mut |t| {
             built = Some(if light {
@@ -186,6 +362,7 @@ impl TileStore {
             })
         });
         let s = Arc::new(built?);
+        self.built += 1;
         self.stand_ins.pop(key);
         let bytes = s.bytes();
         self.scene_bytes += bytes;
@@ -193,11 +370,17 @@ impl TileStore {
         Some(s)
     }
 
-    /// The land cover of the kept scene `scene` of tile `key`, built once.
-    pub(super) fn cover(&mut self, key: &TileKey, scene: &Scene) -> Arc<Cover> {
+    /// The land cover of the kept scene `scene` of tile `key`, built
+    /// once; none while the frame has no time to build it.
+    pub(super) fn cover(&mut self, key: &TileKey, scene: &Scene) -> Option<Arc<Cover>> {
         if let Some(c) = self.covers.get(key) {
-            return c.clone();
+            return Some(c.clone());
         }
+        if self.spent() {
+            self.put_off.insert(key.clone());
+            return None;
+        }
+        self.built += 1;
         let c = Arc::new(Cover::new(key, scene));
         // Counted with its scene, so that `KEPT_SCENE_BYTES` bounds it too.
         if let Some((_, bytes)) = self.scenes.peek_mut(&(key.clone(), false)) {
@@ -205,7 +388,7 @@ impl TileStore {
             self.scene_bytes += c.bytes();
         }
         self.covers.insert(key.clone(), c.clone());
-        c
+        Some(c)
     }
 
     /// The footing of `scene` on `grid` for tile `key`, kept while it
@@ -229,19 +412,28 @@ impl TileStore {
     }
 
     /// The scene of the stand-in for tile `key`, with its land cover,
-    /// built once for each stand-in.
+    /// built once for each stand-in; the one kept while the frame has
+    /// no time to build.
     pub(super) fn stand_in(
         &mut self,
         key: &TileKey,
         renderer: &Renderer,
         source: &mut StandInSource<'_>,
     ) -> Option<(Arc<Scene>, Arc<Cover>)> {
+        if self.spent() {
+            let kept = (self.stand_ins.get(key)).map(|s| (s.scene.clone(), s.cover.clone()));
+            if kept.is_none() {
+                self.put_off.insert(key.clone());
+            }
+            return kept;
+        }
         let tile = source(key)?;
         if let Some(s) = self.stand_ins.get(key)
             && Arc::ptr_eq(&s.tile, &tile)
         {
             return Some((s.scene.clone(), s.cover.clone()));
         }
+        self.built += 1;
         let scene = Arc::new(Scene::at(&tile, renderer, key));
         let cover = Arc::new(Cover::new(key, &scene));
         self.stand_ins.put(
@@ -336,11 +528,16 @@ impl TileStore {
         if let Some(t) = self.globe_tiles.get(key) {
             return Some(t.clone());
         }
+        if self.spent() {
+            self.put_off_tile(key, tile);
+            return None;
+        }
         let mut built = None;
         tile(key, &mut |t| {
             built = Some(Arc::new(globe::GlobeTile::new(key, t, renderer)))
         });
         let t = built?;
+        self.built += 1;
         self.globe_tiles.put(key.clone(), t.clone());
         Some(t)
     }
@@ -357,6 +554,10 @@ impl TileStore {
         if let Some(c) = self.far_covers.get(key) {
             return Some(c.clone());
         }
+        if self.spent() {
+            self.put_off_tile(key, tile);
+            return None;
+        }
         let mut built = None;
         tile(key, &mut |t| {
             built = Some(Arc::new(FarCover {
@@ -365,6 +566,7 @@ impl TileStore {
             }))
         });
         let c = built?;
+        self.built += 1;
         self.far_covers.put(key.clone(), c.clone());
         Some(c)
     }
@@ -658,7 +860,8 @@ mod tests {
             let build = |r: &mut TileStore| {
                 let mut tile = |_: &TileKey, f: &mut dyn FnMut(&DecodedTile)| f(&decoded);
                 let scene = r.scene(&KEY, false, &renderer, &mut tile).expect("a scene");
-                (r.cover(&KEY, &scene), r.footing(&KEY, &scene, &grid, false))
+                let cover = r.cover(&KEY, &scene).expect("a cover");
+                (cover, r.footing(&KEY, &scene, &grid, false))
             };
             let (cover, footing) = build(&mut r);
             let (same_cover, same_footing) = build(&mut r);
