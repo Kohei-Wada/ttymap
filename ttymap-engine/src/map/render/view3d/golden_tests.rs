@@ -915,6 +915,99 @@ fn motorway_tile(key: &TileKey, far: bool) -> decode::DecodedTile {
     tile
 }
 
+/// A river 60 m wide running north through the bare fixture's center
+/// from `from` metres north of it, mapped as an area, in the tiles at z14.
+fn river_tile(key: &TileKey, from: f64) -> decode::DecodedTile {
+    use crate::map::tile::decode::{Feature, TileLayer, TilePoint};
+    use crate::map::tile::{PropertyValue, Props};
+
+    let c = crate::geo::ll2tile(BARE.center.lon, BARE.center.lat, key.z);
+    let u = c.x - f64::from(key.x);
+    let mut tile = decode::DecodedTile::empty();
+    if !(0.0..1.0).contains(&u) || key.z != 14 {
+        return tile;
+    }
+    let tile_m = 40_075_016.686 * BARE.center.lat.to_radians().cos() / 16384.0;
+    let (w, e) = (
+        ((u - 30.0 / tile_m) * 4096.0) as i16,
+        ((u + 30.0 / tile_m) * 4096.0) as i16,
+    );
+    let s = ((c.y - f64::from(key.y) - from / tile_m) * 4096.0).clamp(-64.0, 4160.0) as i16;
+    let ring: Vec<TilePoint> = [(w, -64), (e, -64), (e, s), (w, s), (w, -64)]
+        .map(|(x, y)| TilePoint { x, y })
+        .to_vec();
+    let mut p = Props::new();
+    p.insert(Arc::from("$type"), PropertyValue::String("Polygon".into()));
+    p.insert(Arc::from("class"), PropertyValue::String("river".into()));
+    let feature = Feature {
+        layer_name: Arc::from("water"),
+        properties: Arc::new(p),
+        points: Arc::new(vec![ring]),
+        min_x: f64::from(w),
+        max_x: f64::from(e),
+        min_y: -64.0,
+        max_y: f64::from(s),
+    };
+    tile.layers.insert(
+        "water".to_string(),
+        TileLayer {
+            extent: 4096,
+            tree: rstar::RTree::bulk_load(vec![feature]),
+        },
+    );
+    tile
+}
+
+/// Of the points `north` metres up the middle of a river from `from`
+/// metres north, which show water seen along it from `high` metres up
+/// over the ground `ground`.
+fn river_shows(high: f64, from: f64, ground: fn(f64) -> f32, north: &[f64]) -> Vec<bool> {
+    let river = move |key: &TileKey| river_tile(key, from);
+    let ground = move |_: f64, y: f64| ground(north_of(y));
+    let f = eye_at(
+        &BARE,
+        BARE.center,
+        (0.0, 4.0, high),
+        Some(&ground),
+        Some(&river),
+        &Overlays::default(),
+    );
+    let lens = eye_lens(&f);
+    let water = Colors::new(&Shot::default().styler.palette().in_3d(false)).water;
+    north
+        .iter()
+        .map(|&n| {
+            let ll = LonLat {
+                lon: BARE.center.lon,
+                lat: BARE.center.lat + n / 111_320.0,
+            };
+            let (x, y) = lens.screen(ll, 0.0, false).expect("on screen");
+            f.cells[(y / 4.0) as usize * COLS + (x / 2.0) as usize].fg == water
+        })
+        .collect()
+}
+
+#[test]
+fn a_river_down_a_slope_is_water_all_along_from_low_down() {
+    // Ground rising 2 m in 100 north: a level sheet at its shore's mean
+    // height floats over the near water and sinks under the far.
+    let slope = |n: f64| (40.0 + 0.02 * n) as f32;
+    let north = [20.0, 40.0, 80.0, 150.0];
+    let shows = river_shows(2.0, -1000.0, slope, &north);
+    assert!(shows.iter().all(|&s| s), "{north:?}: {shows:?}");
+}
+
+#[test]
+fn a_hill_in_front_of_a_river_from_low_down_hides_it() {
+    // A hill 15 m high 150 m ahead hides the river from 220 m on from an
+    // eye 10 m up; on flat ground the river shows.
+    let hill = |n: f64| 40.0 + (15.0 * (-((n - 150.0) / 80.0).powi(2)).exp()) as f32;
+    let flat = |_: f64| 40.0;
+    let north = [250.0, 275.0, 300.0];
+    assert_eq!(river_shows(10.0, 220.0, flat, &north), [true; 3], "flat");
+    assert_eq!(river_shows(10.0, 220.0, hill, &north), [false; 3], "hill");
+}
+
 /// A motorway due north through `BARE`'s center, on every tile it
 /// crosses at any zoom; frames looking north along it, with flat
 /// terrain or none, and with the low-zoom tiles of the far ground or

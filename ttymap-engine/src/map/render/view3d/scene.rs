@@ -30,7 +30,16 @@ pub(super) struct Shape<T> {
 pub(super) enum Ground {
     Green,
     Wood,
+    /// Lakes, ponds and the sea: on terrain, level too.
     Water,
+    /// Rivers: on terrain, only lying on the ground.
+    River,
+}
+
+impl Ground {
+    pub(super) fn wet(self) -> bool {
+        matches!(self, Ground::Water | Ground::River)
+    }
 }
 
 /// In paint order.
@@ -722,6 +731,7 @@ impl Scene {
             for f in layer.tree.iter() {
                 let polygon = text(f, "$type") == "Polygon";
                 let ground = match name.as_str() {
+                    "water" if polygon && text(f, "class") == "river" => Some(Ground::River),
                     "water" if polygon => Some(Ground::Water),
                     "landcover" if polygon => match text(f, "class") {
                         "grass" => Some(Ground::Green),
@@ -793,7 +803,7 @@ impl Scene {
         }
         // A waterway in a water area would draw that water a second time.
         let Scene { ground, ways, .. } = &mut s;
-        let water: Vec<_> = ground.iter().filter(|g| g.what == Ground::Water).collect();
+        let water: Vec<_> = ground.iter().filter(|g| g.what.wet()).collect();
         for w in ways.iter_mut() {
             if !matches!(w.what.way, Way::River | Way::Stream) {
                 continue;
@@ -1011,7 +1021,7 @@ impl Scene {
         if light {
             return s.lighten();
         }
-        s.ground.sort_by_key(|g| g.what == Ground::Water);
+        s.ground.sort_by_key(|g| g.what.wet());
         s.buildings.shrink_to_fit();
         let slabs = s
             .decks
