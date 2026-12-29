@@ -121,7 +121,7 @@ The ground is split by depth so each piece is drawn once.
 - The skyline: a cell part sky takes the sky as background and a block
   element in the ground's color, eighths from the terrain's true edge,
   else quadrants. A building's top cell keeps its braille roof line on
-  the sky: of the three ways tried it read best and jittered least.
+  the sky.
 - Stars (`data/stars.tsv`, made by `scripts/gen-stars.py`) are
   precessed to the date, one matrix a frame. They fill only cells all
   sky after packing, so the ground, models and labels hide them.

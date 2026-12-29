@@ -70,8 +70,7 @@ The same text added twice shows once.
   strings (`'"2d"|"3d"'`); a trailing `?` makes it optional. The host
   holds each request to them, so `fn` sees only declared params of
   the declared types (an absent `params` is `{}`); a param named
-  `wait` makes the host answer a request with `wait = true` only once
-  the view has settled. A name already registered, the built-ins
+  `wait` holds the answer as [`wait`](scripting.md#protocol) says. A name already registered, the built-ins
   (`state`, `stats`, `command`, `wait`, `screen`, `lua`, `methods`) included,
   is an error, as is a bad spec. `params` is the request's JSON as a
   Lua table. Call `reply(result)` with a JSON-encodable value, or

@@ -53,8 +53,7 @@ the sea, the earth is seen as a ball.
   looks wetter than the sea.
   Rivers wait until the ball is 160 dots per earth radius on screen.
 - North of the tiles (85.05°N) is sea, the Arctic Ocean. South of them
-  is land, Antarctica: an ice color was tried, but the `bright` style's
-  snow is the color of its water.
+  is land, Antarctica.
 - Day and night (`sky::Daylight`): each cell is lit where the ray
   through its middle meets a sphere at sea level. That is the ball's,
   or short of the band one bent as the far ground is. The sun's height
