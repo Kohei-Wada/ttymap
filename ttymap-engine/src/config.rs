@@ -41,8 +41,8 @@ pub struct RenderConfig {
     pub language: String,
     /// The user's own colors, over those of `style`.
     pub colors: ColorOverrides,
-    /// Raise the 3D view's ground to real elevation (fetches AWS
-    /// Terrain Tiles). Off draws the 3D view on flat ground.
+    /// Raise the 3D view's ground to real elevation (fetches
+    /// Mapterhorn's tiles). Off draws the 3D view on flat ground.
     pub terrain: bool,
     /// The time the 3D view's sky is drawn for, or none.
     pub sky: Sky,

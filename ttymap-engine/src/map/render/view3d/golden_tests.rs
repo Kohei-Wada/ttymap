@@ -4339,8 +4339,8 @@ fn a_kept_map_draws_as_a_fresh_one_whatever_changes() {
         rs.1.forget_tile(&SHINJUKU.key);
         step("a tile refreshed in place", &inputs, &mut rs, false);
         inputs.hill = Some(1500.0);
-        rs.0.forget_grids_around(&SHINJUKU.key);
-        rs.1.forget_grids_around(&SHINJUKU.key);
+        rs.0.forget_grids();
+        rs.1.forget_grids();
         step("a grid", &inputs, &mut rs, false);
         inputs.hill = None;
         step("no terrain", &inputs, &mut rs, false);

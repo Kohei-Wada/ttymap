@@ -22,7 +22,7 @@ The source, issues and releases are on
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors, served by [OpenFreeMap](https://openfreemap.org) in the
 OpenMapTiles schema; the attribution is always shown on the map. Terrain
-comes from AWS Terrain Tiles; its sources are listed in
+comes from Mapterhorn; its sources are listed in
 [Terrain data and attribution](3d-view.md#terrain-data-and-attribution).
 
 OpenFreeMap tiles carry maritime boundaries only from zoom 4. For the

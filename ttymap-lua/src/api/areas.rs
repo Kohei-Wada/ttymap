@@ -270,7 +270,7 @@ mod tests {
             )
             .eval()
             .unwrap();
-        assert!(japan > 2_000_000 && earth > 300_000_000, "{japan} {earth}");
+        assert!(japan > 1_500_000 && earth > 300_000_000, "{japan} {earth}");
         assert!(across > 30_000 && wider > 30_000, "{across} {wider}");
         let err = lua
             .load(

@@ -714,9 +714,9 @@ impl View3dRenderer {
         self.store.forget_tile(key);
     }
 
-    /// Drop the grids the tallest buildings of the z14 tile `key` lower.
-    pub fn forget_grids_around(&mut self, key: &TileKey) {
-        self.store.forget_grids_around(key);
+    #[cfg(test)]
+    pub fn forget_grids(&mut self) {
+        self.store.forget_grids();
     }
 
     /// The tiles what was drawn since the last call is built from.

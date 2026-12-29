@@ -10,7 +10,8 @@
 //!   {root}/{id}/area.json
 //!   {root}/{id}/{source}/{build}/{z}/{x}-{y}.pbf   as the cache keeps them
 //!   {root}/{id}/{source}/maritime.bin
-//!   {root}/{id}/terrarium/{z}/{x}-{y}.pbf
+//!   {root}/{id}/mapterhorn/{z}/{x}-{y}.pbf
+//!   {root}/{id}/terrarium/{z}/{x}-{y}.pbf          saved by older ttymaps
 //!   {root}/{id}/.lock                              while a download runs
 //! ```
 
@@ -27,7 +28,7 @@ use serde::{Deserialize, Serialize};
 pub use plan::{Bounds, Plan, plan};
 pub use save::{Count, Download, Progress, count, start};
 
-use crate::map::terrain::source::DIR as DEM_DIR;
+use crate::map::terrain::source::{DIR as DEM_DIR, OLD_DIR as OLD_DEM_DIR};
 use crate::map::tile::TileSource;
 
 pub(crate) const META: &str = "area.json";
@@ -231,6 +232,11 @@ impl Areas {
     /// Each area's elevation tile directory.
     pub fn dem_dirs(&self) -> Vec<PathBuf> {
         self.dirs().iter().map(|d| d.join(DEM_DIR)).collect()
+    }
+
+    /// Each area's AWS Terrain Tiles, saved by older ttymaps.
+    pub fn old_dem_dirs(&self) -> Vec<PathBuf> {
+        self.dirs().iter().map(|d| d.join(OLD_DEM_DIR)).collect()
     }
 
     /// Each area's copy of a file the cache keeps beside `source`'s builds.

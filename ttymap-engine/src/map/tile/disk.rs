@@ -606,7 +606,9 @@ pub fn evict(root: &Path, max_bytes: u64) -> (usize, u64) {
         }
     }
     let mut terrain = Vec::new();
-    walk(&root.join(crate::map::terrain::source::DIR), &mut terrain);
+    use crate::map::terrain::source::{DIR, OLD_DIR};
+    walk(&root.join(DIR), &mut terrain);
+    walk(&root.join(OLD_DIR), &mut terrain);
     files.extend(terrain.into_iter().map(|(p, l, m)| (p, l, m, None)));
 
     let now = SystemTime::now();
@@ -811,11 +813,13 @@ mod tests {
     fn evict_counts_terrain_tiles_toward_the_budget() {
         let root = TempDir::new("disk-evict-terrain");
         let hour = Duration::from_secs(3600);
-        plant(&root.0.join("terrarium/10/0-0.pbf"), 1000, hour * 3);
+        plant(&root.0.join("mapterhorn/10/0-0.pbf"), 1000, hour * 3);
+        plant(&root.0.join("terrarium/11/0-0.pbf"), 1000, hour * 4);
         plant(&root.0.join("openfreemap/b1/14/0-0.pbf"), 1000, hour);
 
-        assert_eq!(evict(&root.0, 1500), (1, 1000));
-        assert!(!root.0.join("terrarium/10/0-0.pbf").exists());
+        assert_eq!(evict(&root.0, 1500), (2, 2000));
+        assert!(!root.0.join("mapterhorn/10/0-0.pbf").exists());
+        assert!(!root.0.join("terrarium/11/0-0.pbf").exists());
         assert!(root.0.join("openfreemap/b1/14/0-0.pbf").exists());
     }
 

@@ -1,14 +1,18 @@
-//! Fetch and cache AWS Terrain Tiles (Terrarium).
+//! Fetch and cache Mapterhorn terrain tiles.
 //!
 //! DEM tiles reuse [`TileKey`] and the generic [`FetchLane`]: queueing, dedup,
 //! retry with backoff, and a 404 arriving as no tile. Its workers read,
-//! fetch and decode PNGs off the render thread and ping the render
+//! fetch and decode WebPs off the render thread and ping the render
 //! thread's wake channel. Tiles are kept on disk through the tile
-//! store's [`disk`] helpers, under `{cache}/terrarium/{z}/{x}-{y}.pbf`
-//! (PNG bytes; the helpers name every file `.pbf`), inside the tile
-//! disk budget; a 404 is remembered in memory only. A tile is asked of
-//! the lane once until it arrives: the lane forgets it as it hands the
-//! tile over, before the cache has polled it.
+//! store's [`disk`] helpers, under `{cache}/mapterhorn/{z}/{x}-{y}.pbf`
+//! (WebP bytes; the helpers name every file `.pbf`), inside the tile
+//! disk budget. A 404 is remembered in memory only, and answers for the
+//! tiles under it too: deeper levels exist only where the data is finer.
+//! A tile is asked of the lane once until it arrives: the lane forgets it
+//! as it hands the tile over, before the cache has polled it.
+//!
+//! Where the server can't be reached, the AWS Terrain Tiles that older
+//! ttymaps kept (`{cache}/terrarium`, and saved areas) stand in.
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
@@ -30,18 +34,34 @@ use crate::shared::http::{FetchError as HttpError, HttpClient};
 
 /// The short credit shown while terrain is drawn; the full list of
 /// sources is in docs/3d-view.md.
-pub const ATTRIBUTION: &str = "Terrain © Mapzen, USGS and others";
+pub const ATTRIBUTION: &str = "Terrain © Mapterhorn and its sources";
 /// Directory under the cache root, inside the tile disk budget.
-pub const DIR: &str = "terrarium";
+pub const DIR: &str = "mapterhorn";
+/// Where older ttymaps kept AWS Terrain Tiles, in the cache and in
+/// saved areas: read, never written.
+pub const OLD_DIR: &str = "terrarium";
 const WORKERS: usize = 4;
-/// Decoded tiles are 256 KiB each.
-const MEMORY_TILES: usize = 64;
+/// Decoded tiles are 1 MiB each.
+const MEMORY_TILES: usize = 16;
 
 pub fn url(key: &TileKey) -> String {
     format!(
-        "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{}/{}/{}.png",
+        "https://tiles.mapterhorn.com/{}/{}/{}.webp",
         key.z, key.x, key.y
     )
+}
+
+/// The tile at `key` put together from the old tiles under it in one of
+/// `dirs`, if one holds all four.
+fn from_old(dirs: &[PathBuf], key: &TileKey) -> Option<DemTile> {
+    let quarter = |q: i32| {
+        let k = TileKey::new(key.z + 1, key.x * 2 + q % 2, key.y * 2 + q / 2);
+        dirs.iter().find_map(|d| {
+            disk::read_saved(&disk::tile_path(d, &k), |b| dem::decode_old(b).ok()).flatten()
+        })
+    };
+    let [nw, ne, sw, se] = [0, 1, 2, 3].map(quarter);
+    Some(dem::from_old([nw?, ne?, sw?, se?]))
 }
 
 pub(crate) struct DemFetcher {
@@ -69,10 +89,22 @@ impl TileFetcher for DemFetcher {
         if let Some(tile) = saved.iter().find_map(in_area) {
             return Ok(tile.map(Arc::new));
         }
-        let bytes = self.http.get_bytes(&url(key)).map_err(|e| match e {
-            HttpError::Http(404) => FetchError::Missing,
-            e => FetchError::Failed(e.to_string()),
-        })?;
+        let bytes = match self.http.get_bytes(&url(key)) {
+            Ok(bytes) => bytes,
+            Err(HttpError::Http(404)) => return Err(FetchError::Missing),
+            Err(e) => {
+                let mut old: Vec<PathBuf> =
+                    self.dir.iter().map(|d| d.with_file_name(OLD_DIR)).collect();
+                old.extend(
+                    self.areas
+                        .as_ref()
+                        .map_or_else(Vec::new, |a| a.old_dem_dirs()),
+                );
+                return from_old(&old, key)
+                    .map(|t| Some(Arc::new(t)))
+                    .ok_or_else(|| FetchError::Failed(e.to_string()));
+            }
+        };
         let tile = match dem::decode(&bytes) {
             Ok(tile) => tile,
             Err(e) => {
@@ -126,6 +158,8 @@ pub struct DemCache {
     tiles: LruCache<TileKey, Option<Arc<DemTile>>>,
     /// Asked of the lane and not arrived yet.
     asked: HashSet<TileKey>,
+    /// None at the source, kept past the tiles' eviction.
+    missing: HashSet<TileKey>,
 }
 
 impl DemCache {
@@ -165,12 +199,16 @@ impl DemCache {
             rx,
             tiles: LruCache::new(NonZeroUsize::new(MEMORY_TILES).expect("nonzero")),
             asked: HashSet::new(),
+            missing: HashSet::new(),
         }
     }
 
     /// The tile at `key`, requesting it on a miss. `distance_sq` (in
     /// tiles from the view centre) orders the fetch queue.
     pub fn lookup(&mut self, key: &TileKey, distance_sq: f64) -> Lookup {
+        if self.known_missing(key) {
+            return Lookup::Missing;
+        }
         if self.tiles.contains(key) {
             return match self.tiles.get(key) {
                 Some(Some(t)) => Lookup::Ready(t.clone()),
@@ -191,8 +229,19 @@ impl DemCache {
         Lookup::Pending
     }
 
+    /// Whether the source has none of `key` or of a tile above it.
+    fn known_missing(&self, key: &TileKey) -> bool {
+        (0..=key.z).any(|up| {
+            self.missing
+                .contains(&TileKey::new(key.z - up, key.x >> up, key.y >> up))
+        })
+    }
+
     /// The tile at `key` if it is in memory, without asking for it.
     pub fn peek(&self, key: &TileKey) -> Lookup {
+        if self.known_missing(key) {
+            return Lookup::Missing;
+        }
         match self.tiles.peek(key) {
             Some(Some(t)) => Lookup::Ready(t.clone()),
             Some(None) => Lookup::Missing,
@@ -206,6 +255,9 @@ impl DemCache {
         while let Ok((key, tile)) = self.rx.try_recv() {
             self.undelivered.received();
             self.asked.remove(&key);
+            if tile.is_none() {
+                self.missing.insert(key.clone());
+            }
             self.tiles.put(key, tile);
             any = true;
         }
@@ -365,12 +417,60 @@ mod tests {
     }
 
     #[test]
+    fn below_a_tile_the_source_lacks_nothing_is_asked() {
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let (wake_tx, wake_rx) = cb::bounded(16);
+        let mut dem = DemCache::with_fetcher(Counting(fetches.clone()), wake_tx);
+        let key = TileKey::new(12, 3638, 1615);
+        dem.lookup(&key, 0.0);
+        wake_rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("delivered");
+        dem.poll();
+        for k in [
+            key.clone(),
+            TileKey::new(14, 14552, 6460),
+            TileKey::new(13, 7277, 3231),
+        ] {
+            assert!(matches!(dem.lookup(&k, 0.0), Lookup::Missing), "{k}");
+            assert!(matches!(dem.peek(&k), Lookup::Missing), "{k}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(fetches.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn old_tiles_in_a_saved_area_stand_in_while_the_server_is_out_of_reach() {
+        let root = std::env::temp_dir().join(format!("ttymap-dem-old-{}", std::process::id()));
+        let area = root.join("a");
+        std::fs::create_dir_all(&area).unwrap();
+        std::fs::write(area.join(crate::map::area::META), b"{}").unwrap();
+        let old = area.join(OLD_DIR);
+        let key = TileKey::new(10, 909, 403);
+        let ten = dem::tests::png(dem::OLD_TILE as u32, png::ColorType::Rgb, &[128, 10, 0]);
+        for q in 0..3 {
+            let k = TileKey::new(11, 1818 + q % 2, 806 + q / 2);
+            disk::write_disk(&old, &k, &ten);
+        }
+        let fetcher = DemFetcher::reading(crate::map::area::Areas::open(root.clone()));
+        let three = fetcher.fetch(&key);
+        disk::write_disk(&old, &TileKey::new(11, 1819, 807), &ten);
+        let four = fetcher.fetch(&key);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(matches!(three, Err(FetchError::Failed(_))));
+        let Ok(Some(tile)) = four else {
+            panic!("not put together")
+        };
+        assert!(tile.heights.iter().all(|&h| h == 10.0));
+    }
+
+    #[test]
     fn a_tile_on_disk_is_read_and_counts_as_used() {
         let dir = std::env::temp_dir().join(format!("ttymap-dem-read-{}", std::process::id()));
         let key = TileKey::new(10, 909, 403);
         let path = disk::tile_path(&dir, &key);
-        let png = dem::tests::png(256, png::ColorType::Rgb, &[128, 0, 0]);
-        disk::write_disk(&dir, &key, &png);
+        disk::write_disk(&dir, &key, &dem::tests::webp(dem::TILE as u32, [128, 0, 0]));
         let long_ago = std::time::SystemTime::now() - Duration::from_secs(7 * 86400);
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(long_ago).unwrap();

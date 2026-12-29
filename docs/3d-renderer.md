@@ -48,22 +48,20 @@ The ground is split by depth so each piece is drawn once.
 
 ## Terrain
 
-- Each tile's ground is a 32×32 grid from Terrarium PNGs read at the
-  tile's zoom − 3 (one cell, one DEM pixel), rasterized into a terrain
+- Each tile's ground is a 32×32 grid from Mapterhorn's 512-pixel
+  Terrarium WebPs read at the tile's zoom − 4 (one cell, one DEM pixel);
+  where a zoom has no tile, from the nearest coarser one, and where none
+  has, the sea. It is rasterized into a terrain
   depth buffer. Water colors the terrain it covers; lakes and seas lie
   level.
-- **The lower of two reads.** Coarse DEM tiles ring along shores
-  (hundreds of metres up and down where the ground is flat); finer ones
-  stand building clusters up as hills. Near tiles are also read two
-  zooms finer, each corner the mean of its 4×4 pixels taken before the
-  sea floor is cut, and each corner keeps the lower read.
-- **Bare ground** (`terrain/bare.rs`). SRTM, the DEM under most cities,
-  sees buildings. On z14 tiles (the only ones with heights) a corner is
-  lowered toward a morphological opening of the ground by at most half
-  the tallest building within three cells, so a hill with houses keeps
-  its height. Only where the DEM is SRTM, told by whole-metre heights:
-  3DEP, lidar and EU-DEM are bare already. While the neighbouring tiles'
-  buildings load, the grid is drawn as read and replaced: waiting for them stalled frames.
+- **The lower of two reads.** Where the DEM is a surface model, finer
+  tiles stand building clusters up as hills, and some coarse tiles ring
+  along shores. Near tiles are also read two zooms finer, each corner
+  the mean of its 4×4 pixels taken before the sea floor is cut, and each
+  corner keeps the lower read.
+- Ground under buildings is not lowered further: the national models
+  are bare already, and Mapterhorn's heights, rounded by zoom, don't
+  tell where the data is a surface model (GLO-30).
 - **Quiet in cities.** Slope dots and ridge outlines are scaled by the
   relief in sight, the camera's distance and the ways per tile, so a
   city keeps only big mountains' dots. Protected areas get no land-cover

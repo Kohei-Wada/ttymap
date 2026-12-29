@@ -34,7 +34,7 @@ ttymap.opt.map.zoom_step = 0.2 -- Per-keypress zoom delta (`+` / `-`).
 ------------------------------------------------------------
 ttymap.opt.render.style = "dark" -- "dark" | "bright"
 ttymap.opt.render.language = "en" -- MVT label tag suffix, e.g. "en", "ja", "de"
-ttymap.opt.render.terrain = true -- Mountains and valleys in the 3D view (AWS Terrain Tiles); false = flat ground
+ttymap.opt.render.terrain = true -- Mountains and valleys in the 3D view (Mapterhorn); false = flat ground
 ttymap.opt.render.sky = true -- The 3D view's sky: true = by the clock, "morning" / "noon" / "evening" / "night" = that look, "18:30" = that solar time at the map's center, false = none
 ttymap.opt.render.stars = true -- Stars in the 3D view's night sky and in space
 ttymap.opt.render.blocks = true -- Draw the 3D view's skyline in block elements; false if your terminal shows gaps between them

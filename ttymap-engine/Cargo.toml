@@ -13,6 +13,7 @@ flate2 = "1"
 prost = "0.14"
 rstar = "0.14"
 earcut = "0.4"
+image-webp = "0.2"
 png = "0.18"
 serde = { version = "1", features = ["derive", "rc"] }
 

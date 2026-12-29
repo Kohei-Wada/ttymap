@@ -49,7 +49,7 @@ const TYPICAL_KB: [[f64; 15]; 2] = [
         27.0,
     ],
     [
-        104.0, 95.0, 99.0, 101.0, 93.0, 89.0, 80.0, 74.0, 111.0, 95.0, 81.0, 36.0, 28.0, 23.0, 23.0,
+        119.0, 121.0, 146.0, 5.0, 16.0, 57.0, 89.0, 158.0, 66.0, 56.0, 50.0, 32.0, 13.0, 6.0, 6.0,
     ],
 ];
 
@@ -876,8 +876,8 @@ mod tests {
     }
 
     fn elevation_tile() -> Vec<u8> {
-        use crate::map::terrain::dem::{TILE, tests::png};
-        png(TILE as u32, png::ColorType::Rgb, &[128, 0, 0])
+        use crate::map::terrain::dem::{TILE, tests::webp};
+        webp(TILE as u32, [128, 0, 0])
     }
 
     fn serve(served: &Arc<Served>) -> String {
@@ -961,7 +961,7 @@ mod tests {
         let dem = format!("{url}/dem");
         Servers {
             tiles: HttpFetcher::new(TileSource::OpenFreeMap).at(&format!("{url}/tilejson")),
-            dem: Box::new(move |k| format!("{dem}/{}/{}/{}.png", k.z, k.x, k.y)),
+            dem: Box::new(move |k| format!("{dem}/{}/{}/{}.webp", k.z, k.x, k.y)),
             maritime: || Err("not in tests".into()),
         }
     }
@@ -973,14 +973,14 @@ mod tests {
             .unwrap()
     }
 
-    /// `map` z14 map tiles and `dem` z13 elevation tiles.
+    /// `map` z14 map tiles and `dem` z12 elevation tiles.
     fn tiles(map: i32, dem: i32) -> Plan {
         Plan {
             vector: (0..map)
                 .map(|i| TileKey::new(14, i % 100, i / 100))
                 .collect(),
             dem: (0..dem)
-                .map(|i| TileKey::new(13, i % 100, i / 100))
+                .map(|i| TileKey::new(12, i % 100, i / 100))
                 .collect(),
         }
     }
@@ -1039,10 +1039,10 @@ mod tests {
     fn a_large_area_takes_several_downloads() {
         let dir = tmp("count");
         let plan = super::super::plan(&Bounds {
-            west: 139.56,
-            south: 35.52,
-            east: 139.92,
-            north: 35.82,
+            west: 139.40,
+            south: 35.40,
+            east: 140.00,
+            north: 35.90,
         });
         let c = count(&plan, dir.path(), None, TileSource::OpenFreeMap, false);
         assert_eq!(c.tiles, plan.vector.len() + plan.dem.len());
@@ -1234,7 +1234,7 @@ mod tests {
         served.missing.lock().unwrap().extend([
             path(empty),
             format!(
-                "/dem/{}/{}/{}.png",
+                "/dem/{}/{}/{}.webp",
                 no_elevation.z, no_elevation.x, no_elevation.y
             ),
         ]);

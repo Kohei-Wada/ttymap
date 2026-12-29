@@ -13,7 +13,6 @@ use super::cover::Cover;
 use super::globe;
 use super::scene::{self, Scene, Shape, Way};
 use super::{GridSource, StandInSource};
-use crate::map::terrain::bare;
 use crate::map::terrain::grid::Grid;
 use crate::map::tile::TileKey;
 use crate::map::tile::decode::DecodedTile;
@@ -89,18 +88,13 @@ impl TileStore {
 
     /// The tiles anything kept is built from.
     pub(super) fn sources(&self) -> HashSet<TileKey> {
-        let mut keys: HashSet<TileKey> = self
-            .scenes
+        self.scenes
             .iter()
             .map(|((k, _), _)| k)
             .chain(self.far_covers.iter().map(|(k, _)| k))
             .chain(self.globe_tiles.iter().map(|(k, _)| k))
             .cloned()
-            .collect();
-        for (k, _) in self.grids.iter().filter(|(k, _)| k.z == bare::ZOOM) {
-            keys.extend(bare::around(k));
-        }
-        keys
+            .collect()
     }
 
     /// Drop all but the grids: what is built from vector tiles carries
@@ -129,13 +123,10 @@ impl TileStore {
         self.globe_tiles.pop(key);
     }
 
-    /// Drop the grids the tallest buildings of the z14 tile `key` lower.
-    pub(super) fn forget_grids_around(&mut self, key: &TileKey) {
-        for k in bare::around(key) {
-            if let Some(g) = self.grids.pop(&k) {
-                self.grid_bytes -= g.bytes();
-            }
-        }
+    #[cfg(test)]
+    pub(super) fn forget_grids(&mut self) {
+        self.grids.clear();
+        self.grid_bytes = 0;
     }
 
     #[cfg(test)]
@@ -150,9 +141,6 @@ impl TileStore {
 
     /// The terrain grid of tile `key`, kept unless provisional.
     pub(super) fn grid(&mut self, key: &TileKey, source: &mut GridSource<'_>) -> Option<Arc<Grid>> {
-        if key.z == bare::ZOOM {
-            self.used.extend(bare::around(key));
-        }
         if let Some(g) = self.grids.get(key) {
             return Some(g.clone());
         }
@@ -679,42 +667,6 @@ mod tests {
             let (new_cover, new_footing) = build(&mut r);
             assert!(!Arc::ptr_eq(&cover, &new_cover));
             assert!(!Arc::ptr_eq(&footing, &new_footing));
-        }
-
-        #[test]
-        fn the_grids_its_buildings_lower_are_built_again() {
-            let mut r = TileStore::new();
-            let built = std::cell::RefCell::new(Vec::new());
-            let mut source = |k: &TileKey| {
-                built.borrow_mut().push(k.clone());
-                Some(Grid::from_fn(|_| 0.0))
-            };
-            let mut source: GridSource<'_> = &mut source;
-            let far = TileKey::new(14, KEY.x + 5, KEY.y);
-            let mut keys = bare::around(&KEY);
-            keys.push(far.clone());
-            for k in &keys {
-                r.grid(k, &mut source);
-            }
-            built.borrow_mut().clear();
-            r.forget_tile(&KEY);
-            for k in &keys {
-                r.grid(k, &mut source);
-            }
-            assert!(built.borrow().is_empty(), "a tile's own forms only");
-            r.forget_grids_around(&KEY);
-            for k in &keys {
-                r.grid(k, &mut source);
-            }
-            let mut again = built.borrow().clone();
-            let mut around = bare::around(&KEY);
-            again.sort_by_key(|k| (k.x, k.y));
-            around.sort_by_key(|k| (k.x, k.y));
-            assert_eq!(again, around, "not {far}");
-            assert_eq!(
-                r.grid_bytes,
-                r.grids.iter().map(|(_, g)| g.bytes()).sum::<usize>()
-            );
         }
     }
 }

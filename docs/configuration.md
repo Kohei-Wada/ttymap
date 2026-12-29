@@ -210,7 +210,7 @@ Set, it wins over what the terminal says.
 ## Terrain
 
 The [3D view](3d-view.md) raises the ground to its real elevation,
-from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/),
+from [Mapterhorn](https://mapterhorn.com),
 fetched as needed and cached with the map tiles (inside
 `ttymap.opt.cache.disk_mb`). Their sources:
 [Terrain data and attribution](3d-view.md#terrain-data-and-attribution).

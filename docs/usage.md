@@ -71,7 +71,7 @@ Every request carries the User-Agent `ttymap/<version> (https://github.com/Kohei
 | --- | --- | --- | --- |
 | OpenFreeMap (map tiles) | each view not in the disk cache, and *Save this area* | tile numbers | none; a cached view needs no network |
 | GitHub release asset (sea borders for zooms 0–3) | once, the first time the world is in view | nothing else | none |
-| AWS Terrain Tiles (elevation) | in the 3D view, and *Save this area* | tile numbers | `ttymap.opt.render.terrain = false` |
+| Mapterhorn (elevation) | in the 3D view, and *Save this area* | tile numbers | `ttymap.opt.render.terrain = false` |
 | GitHub (`git fetch` of the bundled plugins) | at start, after an install or update | what git sends | `plugins = {}` on ttymap's repository and `enabled = false` on each of the others ([Choosing plugins](plugins-from-git.md#choosing-plugins)) |
 | ipapi.co (your place from your IP) | *Jump to here*, *Geohash today*, or at start with `locate = true` ([info](configuration.md#options-reference)); at most once a day | your IP address | don't use them (`require("ttymap.here").endpoint` points it elsewhere) |
 | Nominatim, then Photon (search) | `s` and `ttymap ctl goto NAME` | your query, the area in view and the label language | don't search |
