@@ -4,7 +4,8 @@
 //! The loop is **purely event-driven** since #62: it parks on a
 //! `crossbeam_channel::select!` over (command channel, tile wake
 //! channel). Tile arrivals push-notify the render thread directly;
-//! only tiles held for the next `Draw` (`HOLD`) set a timer.
+//! only tiles held for the next `Draw` (`HOLD`) and a frame that had no
+//! time to build all it needs set a timer.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -229,7 +230,7 @@ fn run_loop(
                         if !send_frame(&mut frame_sink, frame, last_draw) {
                             return;
                         }
-                        held = false;
+                        held = engine.pipeline.unfinished();
                         held_until = Instant::now() + hold;
                         last_viewport = Some(viewport);
                         last_overlays = overlays;
@@ -246,10 +247,10 @@ fn run_loop(
                         // (e.g. theme change should refresh the
                         // visible frame).
                         if again && let Some(ref vp) = last_viewport {
-                            held = false;
                             if !send_frame(&mut frame_sink, engine.pipeline.render(vp, &last_overlays, last_time), last_draw) {
                                 return;
                             }
+                            held = engine.pipeline.unfinished();
                         }
                     }
                 }
@@ -262,18 +263,21 @@ fn run_loop(
                     && engine.pipeline.poll_tiles()
                 {
                     held = Instant::now() < held_until;
-                    if !held
-                        && !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw) {
-                        return;
+                    if !held {
+                        if !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw) {
+                            return;
+                        }
+                        held = engine.pipeline.unfinished();
                     }
                 }
             }
             recv(held_timer) -> _ => {
                 held = false;
-                if let Some(ref viewport) = last_viewport
-                    && !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw)
-                {
-                    return;
+                if let Some(ref viewport) = last_viewport {
+                    if !send_frame(&mut frame_sink, engine.pipeline.render(viewport, &last_overlays, last_time), last_draw) {
+                        return;
+                    }
+                    held = engine.pipeline.unfinished();
                 }
             }
         }

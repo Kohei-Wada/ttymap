@@ -39,7 +39,9 @@ The ground is split by depth so each piece is drawn once.
   (k = 0.13), and at least 150 km. Each hangs a one-cell skirt so cracks
   between zooms stay shut. Major roads and water come from vector tiles
   two zooms coarser (at most 24), so no tile is fetched for them alone.
-- Nothing is prefetched; a tile's arrival redraws.
+- Nothing is prefetched; a tile's arrival redraws. A hurried frame
+  builds for 1 ms, near tiles first, drawing held tiles of other zooms
+  meanwhile.
 - What decides draw distance and tile zoom is the eye's height over the
   ground, not the distance to the pivot: a camera raised `rise` metres
   draws as one standing `distance + rise / sin(pitch)` back. A plugin
@@ -80,8 +82,7 @@ The ground is split by depth so each piece is drawn once.
 ## Fog, roads and the horizon
 
 - Fog runs from the end of the near tiles to the horizon, linear in
-  inverse depth. A smoothstep in metres barely showed before the far
-  shore.
+  inverse depth.
 - Roads stop with the fog (trunk and primary at 0.3 of it, motorways at
   0.6, tertiary 0.3 and secondary 0.45 in the mid band): ending them
   later piles them into level stripes along the horizon.

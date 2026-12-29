@@ -32,6 +32,9 @@ const STAND_IN_DEPTH: u32 = 4;
 /// Stand-ins kept, each until its tile comes: a frame's near and mid
 /// tiles in 3D.
 const STAND_INS: usize = 64;
+/// Longest a hurried 3D frame builds scenes, grids and covers from
+/// tiles; the frames after build the rest. A waiting frame builds all.
+const BUILD_BUDGET: Duration = Duration::from_millis(1);
 /// What an inset draws: the coast, the rivers and, at an inset's zoom,
 /// only the large roads; no railways.
 const INSET_LAYERS: &[&str] = &["water", "waterway", "transportation"];
@@ -61,6 +64,8 @@ pub struct RenderPipeline {
     stand_ins: lru::LruCache<TileKey, (TileKey, Arc<DecodedTile>)>,
     /// Draws the inset; made at the first one.
     inset: Option<Renderer>,
+    /// Whether a waiting draw is under way: its frames build all they need.
+    waiting: bool,
 }
 
 /// How a `Draw` treats the tiles that are not in yet.
@@ -137,6 +142,7 @@ impl RenderPipeline {
             street: None,
             stand_ins: lru::LruCache::new(std::num::NonZeroUsize::new(STAND_INS).expect("nonzero")),
             inset: None,
+            waiting: false,
         }
     }
 
@@ -200,6 +206,7 @@ impl RenderPipeline {
             if !std::mem::replace(&mut self.in_3d, true) {
                 self.view3d.forget();
             }
+            self.view3d.budget = (self.renderer.hurry && !self.waiting).then_some(BUILD_BUDGET);
             let started = std::time::Instant::now();
             let center = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
             let cache = std::cell::RefCell::new(&mut self.tile_cache);
@@ -242,7 +249,11 @@ impl RenderPipeline {
                 terrain.then_some(&mut grid as super::view3d::GridSource<'_>),
             );
             self.used.extend(self.view3d.take_used());
-            self.gaps = Gaps::from_sets(missing.into_inner(), flat);
+            let mut missing = missing.into_inner();
+            let (tiles, grids) = self.view3d.put_off();
+            missing.extend(tiles.iter().cloned());
+            flat.extend(grids.iter().cloned());
+            self.gaps = Gaps::from_sets(missing, flat);
             frame.missing = self.gaps.count();
             if terrain {
                 frame.credits = Some(crate::map::terrain::source::ATTRIBUTION.to_string());
@@ -488,6 +499,7 @@ impl RenderPipeline {
         mut wait: impl FnMut(Duration),
     ) -> (Option<MapFrame>, bool) {
         let deadline = Instant::now() + max;
+        self.waiting = true;
         // What earlier views asked for is not waited for, unless this one asks again.
         self.tile_cache.forget_waits();
         // Each draw asks for the tiles it and its inset lack; a tile that comes may
@@ -515,12 +527,19 @@ impl RenderPipeline {
         self.renderer.hurry = false;
         let frame = self.render(vp, overlays, time);
         self.renderer.hurry = true;
+        self.waiting = false;
         (frame, timed_out)
     }
 
     /// Poll for completed tile fetches. Returns true if new tiles arrived.
     pub fn poll_tiles(&mut self) -> bool {
         self.tile_cache.poll_completed()
+    }
+
+    /// Whether the last 3D frame had no time to build all it needs: the
+    /// next frame of the same view builds more.
+    pub fn unfinished(&self) -> bool {
+        self.in_3d && self.view3d.unfinished()
     }
 
     /// The tiles the last [`Self::render`] drew without.

@@ -606,6 +606,8 @@ pub struct View3dRenderer {
     /// The road tunnels of the last eye's frame, and what they were made of.
     bores: Option<(BoresKey, Arc<tunnel::Bores>)>,
     pub(crate) sky: SkyLook,
+    /// Longest a frame builds from tiles, or none to build all it needs.
+    pub(crate) budget: Option<std::time::Duration>,
     /// The world's time a plugin set, the sky's in place of the frame's.
     pub(crate) clock: Option<f64>,
     /// Labels a model kept off, and when one was last near them.
@@ -683,6 +685,7 @@ impl View3dRenderer {
             bore: None,
             bores: None,
             sky: SkyLook::OFF,
+            budget: None,
             clock: None,
             held: HashMap::new(),
             shades: HashMap::new(),
@@ -734,6 +737,22 @@ impl View3dRenderer {
         self.store.kept_scenes()
     }
 
+    /// The tiles the last frame put off building from, and those whose
+    /// grid it drew without reading.
+    pub(crate) fn put_off(
+        &self,
+    ) -> (
+        &std::collections::HashSet<TileKey>,
+        &std::collections::HashSet<TileKey>,
+    ) {
+        self.store.put_off()
+    }
+
+    /// Whether the last frame put off a build the next one may make.
+    pub(crate) fn unfinished(&self) -> bool {
+        self.store.unfinished()
+    }
+
     /// Draw the frame `f`. `tile` hands the decoded tile for a key to
     /// its callback, or requests the tile and returns without calling
     /// it; a near or mid tile not in is drawn from `stand_in`, if any.
@@ -746,6 +765,7 @@ impl View3dRenderer {
         mut stand_in: Option<StandInSource<'_>>,
         mut terrain: Option<GridSource<'_>>,
     ) -> MapFrame {
+        self.store.begin(self.budget);
         let (vp, view) = (f.vp, f.view);
         let (width, height) = (f.renderer.width(), f.renderer.height());
         let screen = (width, height, vp.aspect);
@@ -1436,6 +1456,7 @@ impl View3dRenderer {
         let mut bands = Bands::new(terrain.is_some(), pivot);
         let mut g = Gather {
             store: &mut self.store,
+            at,
             cam,
             renderer,
             tile,
@@ -1443,11 +1464,12 @@ impl View3dRenderer {
             bands: &mut bands,
             relief: &mut relief,
         };
+        let keys: Vec<TileKey> = near.iter().map(|(key, _)| key.clone()).collect();
+        // Near tiles first: a frame out of time builds the largest first.
+        g.near(near, terrain.as_mut());
         if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
             g.far(&tiles.far, source);
         }
-        let keys: Vec<TileKey> = near.iter().map(|(key, _)| key.clone()).collect();
-        g.near(near, terrain.as_mut());
         if let Some(source) = terrain.as_mut().filter(|_| share.is_none()) {
             g.mid(tiles.mid, z, source);
         }
@@ -1525,6 +1547,7 @@ const SETTLE_AHEAD: f32 = 4.0;
 /// hands out those not kept, and the bands and relief it fills.
 struct Gather<'a, 's, T> {
     store: &'a mut TileStore,
+    at: Anchor,
     cam: &'a Camera,
     renderer: &'a Renderer,
     tile: &'a mut T,
@@ -1534,6 +1557,32 @@ struct Gather<'a, 's, T> {
 }
 
 impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
+    /// Draw the held scene of tile `key` at `place`, on its own ground
+    /// if its grid and cover are held: whether it is.
+    fn place_held(
+        &mut self,
+        key: &TileKey,
+        (scene, cover, g): store::Held,
+        place: Placement,
+    ) -> bool {
+        let footing = (g.as_ref()).map(|g| self.store.footing(key, &scene, g, true));
+        let grounded = match (&g, cover) {
+            (Some(g), Some(cover)) => {
+                self.bands.ground.push(NearGround {
+                    place,
+                    grid: Some(g.clone()),
+                    cover: Some(cover),
+                });
+                true
+            }
+            _ => false,
+        };
+        self.bands.scenes.push((scene, place));
+        self.bands.grids.push(g);
+        self.bands.footings.push(footing);
+        grounded
+    }
+
     /// The far terrain tiles `tiles` whose grid is in, each with the
     /// water and roads of the low-zoom tile over it, if among the first
     /// `FAR_COVERS` of those and in.
@@ -1573,6 +1622,8 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
     /// The near tiles `near` with a scene, or a stand-in's, and on
     /// `terrain` the ground of each.
     fn near(&mut self, near: Vec<(TileKey, Placement)>, mut terrain: Option<&mut GridSource<'_>>) {
+        let mut drawn = Vec::new();
+        let mut bare = Vec::new();
         for (key, place) in near {
             let g = (terrain.as_mut()).and_then(|source| self.store.grid(&key, source));
             if let Some(g) = &g {
@@ -1585,7 +1636,7 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
             };
             if terrain.is_some() {
                 let cover = match (&scene, &part) {
-                    (Some(s), _) => Some(self.store.cover(&key, s)),
+                    (Some(s), _) => self.store.cover(&key, s),
                     (None, Some((_, c))) => Some(c.clone()),
                     (None, None) => None,
                 };
@@ -1596,6 +1647,10 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
                 });
             }
             let standing = part.is_some();
+            match &scene {
+                None if part.is_none() => bare.push((key.clone(), self.bands.ground.len())),
+                _ => drawn.push(key.clone()),
+            }
             if let Some(scene) = scene.or(part.map(|(s, _)| s)) {
                 // A stand-in has no buildings to stand on its grid.
                 let footing = (g.as_ref()).map(|g| self.store.footing(&key, &scene, g, standing));
@@ -1605,6 +1660,80 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
                 self.bands.footings.push(footing);
             }
         }
+        self.held_in_place(&drawn, bare);
+    }
+
+    /// For the near tiles `bare`, each with the count of near grounds
+    /// up to its own, with nothing to draw: the held scene of the tile
+    /// they are part of, up to three zooms coarser, where no tile of it
+    /// in `drawn` has one, else those of all its parts one or two zooms
+    /// finer; each on its own ground if its grid is held too.
+    fn held_in_place(&mut self, drawn: &[TileKey], bare: Vec<(TileKey, usize)>) {
+        let grid = geo::tile_grid_size(self.at.z);
+        // Each held tile placed, and whether on its own ground.
+        let mut placed: Vec<(TileKey, bool)> = Vec::new();
+        let mut covered = Vec::new();
+        for (key, ground) in bare {
+            // The tile's column unwrapped as the near tiles are, around the center.
+            let wraps = ((self.at.cx - f64::from(key.x)) / f64::from(grid)).round() as i32;
+            let ux = key.x + wraps * grid;
+            let mut found = false;
+            for d in 1..=3.min(key.z) {
+                let up = key.ancestor(d);
+                if let Some(&(_, grounded)) = placed.iter().find(|(k, _)| *k == up) {
+                    if grounded {
+                        covered.push(ground);
+                    }
+                    break;
+                }
+                if drawn.iter().any(|k| k.ancestor(d) == up) {
+                    continue;
+                }
+                let Some(held) = self.store.held(&up) else {
+                    continue;
+                };
+                let place = self.at.placement(up.z, f64::from(ux >> d), f64::from(up.y));
+                let grounded = self.place_held(&up, held, place);
+                if grounded {
+                    covered.push(ground);
+                }
+                placed.push((up, grounded));
+                found = true;
+                break;
+            }
+            for d in 1..=2 {
+                if found {
+                    break;
+                }
+                let n = 1i32 << d;
+                let parts: Option<Vec<_>> = (0..n * n)
+                    .map(|p| {
+                        let k = TileKey::new(key.z + d, n * key.x + p % n, n * key.y + p / n);
+                        Some((self.store.held(&k)?, p))
+                    })
+                    .collect();
+                let Some(parts) = parts else { continue };
+                let s = f64::from(n);
+                let fine = Anchor::new(self.at.cx * s, self.at.cy * s, self.at.z + d);
+                let mut all = true;
+                for (held, p) in parts {
+                    let k = TileKey::new(key.z + d, n * key.x + p % n, n * key.y + p / n);
+                    let (x, y) = (n * ux + p % n, k.y);
+                    let place = fine.placement(k.z, f64::from(x), f64::from(y));
+                    all &= self.place_held(&k, held, place);
+                }
+                if all {
+                    covered.push(ground);
+                }
+                found = true;
+            }
+        }
+        // Under held tiles' ground, the bare tiles' own goes.
+        let mut i = 0;
+        self.bands.ground.retain(|_| {
+            i += 1;
+            !covered.contains(&i)
+        });
     }
 
     /// The mid tiles `mids` whose grid is in and whose ground may show,
@@ -1940,6 +2069,75 @@ impl<O: Out> Painter<O> {
 mod tests {
     use super::*;
     use crate::geo::LonLat;
+
+    /// Frames of Shinjuku with its tile for every key, on hills, each
+    /// drawn by `r` until it has built all it needs; how many it took
+    /// and the last.
+    fn built_out(r: &mut View3dRenderer) -> (usize, MapFrame) {
+        let bytes = include_bytes!("../../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
+        let tile = crate::map::tile::decode::decode(bytes);
+        let styler = crate::map::styler::Styler::new(
+            crate::theme::ThemeId::Dark,
+            crate::map::styler::Schema::OpenMapTiles,
+        );
+        let renderer = Renderer::new(Arc::new(styler), "en".to_string(), 200, 120);
+        let vp = Viewport {
+            aspect: 1.0,
+            center: LonLat {
+                lon: 139.6917,
+                lat: 35.6896,
+            },
+            zoom: 14.5,
+            width: 200,
+            height: 120,
+            heading: 0.0,
+            view3d: None,
+            hold: None,
+        };
+        let objects = Objects::default();
+        let overlays = Overlays::default();
+        let ask = FrameRequest {
+            vp: &vp,
+            view: View3d {
+                pitch: 60.0,
+                ..View3d::default()
+            },
+            renderer: &renderer,
+            overlays: &overlays,
+            objects: &objects,
+            time: 0.0,
+        };
+        let mut grid = |k: &TileKey| {
+            let (x, y) = (f64::from(k.x), f64::from(k.y));
+            Some(Grid::from_fn(|[u, v]| {
+                (((x + f64::from(u)) * 0.7).sin() * ((y + f64::from(v)) * 0.9).cos()) as f32 * 300.0
+            }))
+        };
+        let mut frames = 0;
+        loop {
+            frames += 1;
+            let frame = r.draw(&ask, |_, f| f(&tile), None, Some(&mut grid));
+            if !r.unfinished() {
+                return (frames, frame);
+            }
+            assert!(frames < 2000, "never finished");
+        }
+    }
+
+    #[test]
+    fn a_frame_out_of_time_builds_one_form_and_the_frames_after_finish_alike() {
+        let (frames, whole) = built_out(&mut View3dRenderer::new());
+        assert_eq!(frames, 1, "with no budget a frame builds all it needs");
+        let mut r = View3dRenderer::new();
+        r.budget = Some(std::time::Duration::ZERO);
+        let (frames, last) = built_out(&mut r);
+        assert!(
+            frames > 20,
+            "one scene, cover or far cover a frame: {frames}"
+        );
+        assert!(r.put_off().0.is_empty() && r.put_off().1.is_empty());
+        assert!(last.cells == whole.cells, "the picture once all is built");
+    }
 
     #[test]
     fn a_frame_takes_half_the_cores_up_to_4_then_a_quarter_up_to_8() {
