@@ -1,7 +1,7 @@
 //! `ttymap.map` — the persistent Lua bridge for the map surface.
 //!
 //! **[`HostMap`]** is the userdata installed as `ttymap.map` in the
-//! global. Mutators (`jump`, `set_camera`) are fire-and-forget; each
+//! global. Mutators (`set_camera`) are fire-and-forget; each
 //! enqueues an [`Op::Command(UserCommand::Map(...))`] onto the shared
 //! [`OpsBuffer`](ttymap_tui::compositor::op::OpsBuffer). `camera()`
 //! reads the latest view from a shared `Arc<Mutex<ViewMirror>>` the
@@ -49,7 +49,7 @@ use ttymap_tui::compositor::op::{Op, OpsBuffer};
 
 pub(super) struct HostMap {
     /// Shared op buffer the lua subsystem drains every iteration.
-    /// Fire-and-forget Lua intents (`jump` / `set_camera`)
+    /// Fire-and-forget Lua intents (`set_camera`)
     /// enqueue an `Op::Command(UserCommand::Map(...))`; the host treats
     /// them identically to a keymap-driven dispatch.
     ops: OpsBuffer,

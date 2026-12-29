@@ -66,12 +66,4 @@ end
 --- The nearest of the 8 compass points (N, NE, … NW) to `deg`.
 function M.compass(deg) return COMPASS[math.floor((deg % 360 + 22.5) / 45) % 8 + 1] end
 
-local MOVED = {
-    haversine_m = "geo.distance(a, b), points lon first",
-    bearing_label = "geo.compass(geo.bearing(a, b)), points lon first",
-}
-return setmetatable(M, {
-    __index = function(_, key)
-        if MOVED[key] then error("ttymap.geo." .. key .. " is now " .. MOVED[key] .. " (see docs/migrating.md)", 2) end
-    end,
-})
+return M

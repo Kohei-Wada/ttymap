@@ -1,8 +1,7 @@
 # Migrating plugins
 
-Old lines on the left, new on the right. An old name now stops with an
-error that names the new one. What cannot raise one keeps running with a
-new meaning: the camera's `alt`, cells, F keys, the arguments of
+Old lines on the left, new on the right. Some old lines keep running
+with a new meaning: the camera's `alt`, cells, F keys, the arguments of
 `loc.get`, `loc.cached` and `nominatim.reverse_url`, a satellite's
 position fields, and a pack entry's `config`.
 
@@ -66,9 +65,6 @@ colon: a job, a store, a handle, a follower, the per-frame `frame`.
 
 ## `ttymap.api` is gone
 
-For one release every name under `ttymap.api` is an error that names
-the new place.
-
 | Before | After |
 |---|---|
 | `ttymap.api.window.open(spec)` | `ttymap.window.open(spec)` |
@@ -118,7 +114,7 @@ that draws notifications moved to its own name:
 
 As in lazy.nvim, a plugin returns a table with `setup(opts)`, and
 `ttymap.pack` calls it with the `opts` of the plugin's entry. The settings
-modules are gone; each old name is an error that shows the new line.
+modules are gone.
 
 | Before | After |
 |---|---|

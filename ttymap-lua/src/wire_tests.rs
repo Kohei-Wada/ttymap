@@ -1,6 +1,6 @@
 //! `ttymap.wire`: the lines and faces each helper adds for `add_model`.
 
-use crate::test_support::{Vm, fetched_plugins};
+use crate::test_support::Vm;
 
 const PRELUDE: &str = r#"
 wire = require("ttymap.wire")
@@ -95,32 +95,4 @@ fn paint_colors_only_the_faces_without_one_in_turn() {
         wire.paint(colors, { {}, {}, {}, {}, {} }, "c")
         same(colors, { "red", "a", "b", "a", "b" })
     "#);
-}
-
-#[test]
-fn the_old_name_plugin_tps_wire_is_the_same_table() {
-    let vm = Vm::new();
-    // Appended, as `ttymap.pack` adds them: the runtime's `ttymap.wire` comes first.
-    let plugins = fetched_plugins();
-    vm.exec(&format!(
-        r#"
-        package.path = package.path .. [[;{0}/?.lua;{0}/?/init.lua]]
-        local found = package.searchpath("ttymap.wire", package.path):gsub("\\", "/")
-        assert(found:find("runtime/lua/ttymap/wire.lua", 1, true), found)
-        assert(require("plugin.tps.wire") == require("ttymap.wire"))
-        "#,
-        plugins.display()
-    ));
-}
-
-#[test]
-fn the_plugins_copy_for_an_older_ttymap_is_the_runtimes_file() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let read = |p: &str| std::fs::read_to_string(root.join(p)).expect(p);
-    let lib = read("runtime/lua/ttymap/wire.lua");
-    let copy = read("plugins/lua/ttymap/wire.lua");
-    let header = copy
-        .strip_suffix(lib.as_str())
-        .expect("the copy ends with the runtime's file");
-    assert!(header.lines().all(|l| l.starts_with("--")), "{header}");
 }
