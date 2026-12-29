@@ -240,9 +240,6 @@ impl MapState {
     pub fn zoom(&self) -> f64 {
         self.zoom
     }
-    pub fn zoom_step(&self) -> f64 {
-        self.zoom_step
-    }
 
     /// Process a map action. Returns true if redraw needed.
     ///

@@ -38,12 +38,12 @@ ttymap-lua = { path = "../ttymap-lua", version = "0.20.0" }
 ttymap-cli = { path = "../ttymap-cli", version = "0.20.0" }
 compact_str = "0.9"
 crossterm = "0.29"
-ratatui = "0.30"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 unicode-width = "0.2"
 base64 = "0.23"
 png = "0.18"
 unifont = "1"
-clap = { version = "4", features = ["derive", "env"] }
+clap = { version = "4", features = ["derive"] }
 log = { version = "0.4", features = ["std"] }
 jiff = "1"
 serde = { version = "1", features = ["derive"] }
