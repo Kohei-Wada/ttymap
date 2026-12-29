@@ -2917,14 +2917,25 @@ fn org_upstream(vm: &PackVm) -> Upstream {
 }
 
 impl PackVm {
-    /// Put `up` among the defaults after ttymap's own, pinned at `version`.
+    /// Put `up` among the defaults after ttymap's own, pinned at `version`
+    /// and its commit, or a commit `up` lacks when it has no such tag.
     fn pin_org(&self, up: &Upstream, version: &str) -> String {
+        let untagged = git(&up.dir, &["tag", "-l", version]).is_empty();
+        let commit = if untagged {
+            HASH_A.to_string()
+        } else {
+            git(&up.dir, &["rev-parse", &format!("{version}^{{commit}}")])
+        };
+        self.pin_org_at(up, version, &commit)
+    }
+
+    fn pin_org_at(&self, up: &Upstream, version: &str, commit: &str) -> String {
         self.lua.globals().set("org_url", up.url()).unwrap();
         self.eval(&format!(
             r#"
             local id = require("ttymap.pack.spec").parse(org_url).id
             require("ttymap.pack.defaults")[2] = {{
-                id = id, source = org_url, version = {version:?},
+                id = id, source = org_url, version = {version:?}, commit = {commit:?},
             }}
             return id
             "#
@@ -2984,6 +2995,105 @@ fn a_second_default_falls_back_to_old_code() {
     assert_eq!(vm.record(), "demo1 other1 solo1 solo1 setup nil");
     assert_eq!(vm.notes(), "org: using v1.0.0 until v3.0.0 can be fetched");
     assert_eq!(vm.followed(&id), record);
+}
+
+#[test]
+fn a_second_default_does_not_follow_a_moved_tag() {
+    let vm = PackVm::new("o-moved");
+    let own = bundled_upstream(&vm);
+    let org = org_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    let id = vm.pin_org(&org, "v1.0.0");
+    let pinned = git(&org.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    org.commit(&[("lua/plugin/org.lua", &with_setup("moved"))]);
+    git(&org.dir, &["tag", "-f", "-a", "v1.0.0", "-m", "moved"]);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(
+        vm.record(),
+        "demo1 other1 solo1 solo1 setup nil",
+        "{}",
+        vm.notes()
+    );
+    assert_eq!(vm.followed(&id), (Some("v1.0.0".into()), pinned));
+}
+
+#[test]
+fn a_checkout_at_a_moved_tag_returns_to_the_pin() {
+    let (vm, own, org, id) = with_org("o-moved-back");
+    let pinned = git(&org.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    let moved = git(&org.dir, &["rev-parse", "v2.0.0^{commit}"]);
+    let checkout = vm.checkout_dir(&id);
+    git(&checkout, &["fetch", "-q", &org.url(), &moved]);
+    git(&checkout, &["checkout", "-q", "--detach", &moved]);
+    let record = vm.following_path();
+    let text = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, text.replace(&pinned, &moved)).unwrap();
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.pin_org(&org, "v1.0.0");
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.head(&id), pinned);
+    assert_eq!(vm.followed(&id), (Some("v1.0.0".into()), pinned));
+}
+
+#[test]
+fn a_second_default_at_another_commit_than_its_pin_fails() {
+    let vm = PackVm::new("o-wrong");
+    let own = bundled_upstream(&vm);
+    let org = org_upstream(&vm);
+    vm.pose_as(&own, "1.0.0");
+    let tag_object = git(&org.dir, &["rev-parse", "v1.0.0"]);
+    let tagged = git(&org.dir, &["rev-parse", "v1.0.0^{commit}"]);
+    let id = vm.pin_org_at(&org, "v1.0.0", &tag_object);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1");
+    assert_eq!(vm.notes(), "org: not the pinned commit");
+    let listed = vm.listed();
+    let want = format!("not the pinned commit: {tagged} fetched, {tag_object} pinned");
+    assert!(listed.contains(&want), "{listed}");
+    assert!(vm.head(&id).starts_with("ref:"), "nothing is checked out");
+}
+
+#[test]
+fn a_second_default_at_another_commit_than_its_pin_keeps_the_old_code() {
+    let (vm, own, org, id) = with_org("o-wrong-old");
+    let installed = vm.followed(&id);
+    let tag_object = git(&org.dir, &["rev-parse", "v2.0.0"]);
+    let vm = vm.restart_as(&own, "1.0.0");
+    vm.pin_org_at(&org, "v2.0.0", &tag_object);
+    vm.exec(ADD_DEFAULTS);
+    vm.run_to_end();
+    assert_eq!(vm.record(), "demo1 other1 solo1 solo1 setup nil");
+    assert_eq!(
+        vm.notes(),
+        "org: not the pinned commit\norg: using v1.0.0 until v2.0.0 can be fetched"
+    );
+    assert_eq!(vm.followed(&id), installed);
+    assert_eq!(vm.head(&id), installed.1);
+}
+
+#[test]
+fn the_default_pins_are_the_commits_ci_loads() {
+    let vm = PackVm::new("o-ci-pins");
+    let defaults: Vec<String> = vm.eval(
+        r#"local out = {}
+        for _, d in ipairs(require("ttymap.pack.defaults")) do
+            if d.commit then out[#out + 1] = d.source .. " " .. d.commit end
+        end
+        return out"#,
+    );
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/org-plugins.txt");
+    let ci = std::fs::read_to_string(path).unwrap();
+    let ci: Vec<&str> = ci.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(defaults.len(), 7);
+    for pin in &defaults {
+        assert!(
+            ci.contains(&pin.as_str()),
+            "{pin} is not in .github/org-plugins.txt"
+        );
+    }
 }
 
 #[test]

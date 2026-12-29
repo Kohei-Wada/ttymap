@@ -9,7 +9,8 @@ The plugins marked ⬇ in [Bundled plugins](plugins.md) are not shipped with
 ttymap. It fetches them on the first start after an install or update.
 Each comes from ttymap's own repository at the tag of the running version,
 or from its own repository in the [ttymap org](https://github.com/ttymap)
-at the tag the running version names. This needs `git` and the network.
+at the commit of the tag the running version names. A tag moved later is
+not followed, and another commit is an error. This needs `git` and the network.
 
 Without it, or when the fetch takes more than 10 seconds, they
 load from the copy fetched for the version before, with a notification,

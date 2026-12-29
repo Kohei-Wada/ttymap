@@ -105,6 +105,7 @@ local function fetch(p, target, depth)
     if not out then return nil, "resolve", detail, no_git end
     local commit = out:match("^%s*(.-)%s*$")
     if not lock.is_commit(commit) then return nil, "resolve", out end
+    if p.pin and commit ~= p.pin then return nil, "pin", ("%s fetched, %s pinned"):format(commit, p.pin) end
 
     local checkout = { "-C", p.dir, "-c", "core.autocrlf=false", "checkout", "-q", "--detach" }
     -- An interrupted first checkout leaves files a plain one refuses to
@@ -223,15 +224,15 @@ local function operate(kind, packages, hooks, locked, op)
     local function fetch_one(p)
         local entry = locked[lock.name(p)][p.id]
         local before = M.head(p.dir)
-        local at_lock = before and lock.matches(entry, p, before)
+        local at_lock = before and lock.matches(entry, p, before) and (not p.pin or before == p.pin)
         if kind == "restore" and at_lock then
             p.state, p.message, p.outcome = "ok", nil, "same"
             return
         end
 
         p.state, p.started = "working", ttymap.now()
-        local target = p.version or "HEAD"
-        if kind ~= "update" and lock.declares(entry, p) then target = entry.commit end
+        local target = p.pin or p.version or "HEAD"
+        if not p.pin and kind ~= "update" and lock.declares(entry, p) then target = entry.commit end
         local commit, step, detail, no_git = fetch(p, target, kind == "update" and LOG_DEPTH + 1 or 1)
         p.took = ttymap.now() - p.started
         if not commit then
@@ -240,7 +241,8 @@ local function operate(kind, packages, hooks, locked, op)
             git_missing = git_missing or no_git
             -- Offline, a package with a copy from before says so once, itself.
             quiet = quiet or (kind == "install" and step == "fetch" and p.fallback ~= nil)
-            fail(p, no_git and "cannot run git" or (step .. " failed"), detail, quiet)
+            local what = no_git and "cannot run git" or step == "pin" and "not the pinned commit" or (step .. " failed")
+            fail(p, what, detail, quiet)
             p.failed_fetch = true
             return
         end
