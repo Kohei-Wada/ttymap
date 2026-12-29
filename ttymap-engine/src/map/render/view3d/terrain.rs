@@ -1,5 +1,5 @@
 //! Terrain for the 3D view: each tile's ground is a grid raised to its
-//! real elevation (AWS Terrain Tiles), rasterized into a depth buffer
+//! real elevation (Mapterhorn), rasterized into a depth buffer
 //! that hides what lies behind a ridge. Slopes turned away from the
 //! light get dots colored by elevation, and big ridges an outline.
 //! In a city with the camera close, or wherever the terrain in sight is

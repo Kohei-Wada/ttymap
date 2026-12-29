@@ -19,13 +19,9 @@ use super::view3d::View3dRenderer;
 use crate::geo::ScreenTurn;
 use crate::map::Viewport;
 use crate::map::styler::{StyleType, Styler};
-use crate::map::terrain::bare;
 use crate::map::tile::decode::{DecodedTile, TileLayer};
 use crate::map::tile::{Feature, MapStore, TileKey, maritime};
 
-/// z14 tiles whose tallest buildings are kept: the 3×3 around each of
-/// the at most 40 near and 24 mid tiles.
-const TALLS: usize = 256;
 /// Tiles whose names are kept: each frame names the 3×3 around the
 /// center at every second zoom down from its own.
 const PLACES: usize = 256;
@@ -54,9 +50,6 @@ pub struct RenderPipeline {
     built_from: u64,
     /// The tiles the frame being drawn uses.
     used: HashSet<TileKey>,
-    /// The tallest building over each grid cell of recent z14 tiles,
-    /// which lower the ground under them (`terrain::bare`).
-    talls: lru::LruCache<TileKey, Arc<[f32]>>,
     /// What the last frame needed and did not have.
     gaps: Gaps,
     /// The names of recent tiles.
@@ -139,7 +132,6 @@ impl RenderPipeline {
             in_3d: false,
             built_from: 0,
             used: HashSet::new(),
-            talls: lru::LruCache::new(std::num::NonZeroUsize::new(TALLS).expect("nonzero")),
             gaps: Gaps::default(),
             places: lru::LruCache::new(std::num::NonZeroUsize::new(PLACES).expect("nonzero")),
             street: None,
@@ -207,7 +199,6 @@ impl RenderPipeline {
             self.follow_build();
             if !std::mem::replace(&mut self.in_3d, true) {
                 self.view3d.forget();
-                self.talls.clear();
             }
             let started = std::time::Instant::now();
             let center = crate::geo::ll2tile(vp.center.lon, vp.center.lat, z);
@@ -215,33 +206,13 @@ impl RenderPipeline {
             let terrain = cache.borrow().has_dem();
             let missing = std::cell::RefCell::new(HashSet::new());
             let mut flat = HashSet::new();
-            let talls = &mut self.talls;
             let stand_ins = std::cell::RefCell::new(&mut self.stand_ins);
             let mut stand_in =
                 |key: &TileKey| stand_in(&cache.borrow(), &mut stand_ins.borrow_mut(), key);
             let mut grid = |key: &TileKey| {
                 let mut cache = cache.borrow_mut();
-                let tall = (key.z == bare::ZOOM).then(|| {
-                    bare::Tall::new(key, |k| {
-                        if let Some(t) = talls.get(k) {
-                            return Some(t.clone());
-                        }
-                        let t: Arc<[f32]> = bare::tallest(cache.want_tile(k)?).into();
-                        talls.put(k.clone(), t.clone());
-                        Some(t)
-                    })
-                });
-                let mut g = crate::map::terrain::grid::grid(
-                    key,
-                    cache.dem_mut()?,
-                    (center.x, center.y),
-                    z,
-                    tall.as_ref().and_then(Option::as_ref),
-                );
-                if let (Some(g), Some(None)) = (&mut g, &tall) {
-                    g.provisional = true;
-                    flat.insert(key.clone());
-                }
+                let g =
+                    crate::map::terrain::grid::grid(key, cache.dem_mut()?, (center.x, center.y), z);
                 if g.as_ref().is_none_or(|g| g.provisional) {
                     flat.insert(key.clone());
                 }
@@ -328,7 +299,6 @@ impl RenderPipeline {
             self.built_from = generation;
             let mut sources = self.view3d.sources();
             sources.extend(self.stand_ins.iter().map(|(_, (from, _))| from.clone()));
-            sources.extend(self.talls.iter().map(|(k, _)| k.clone()));
             sources.extend(self.places.iter().map(|(k, _)| k.clone()));
             self.tile_cache.mark_stale(sources);
         }
@@ -350,18 +320,6 @@ impl RenderPipeline {
         }
         self.places.pop(key);
         self.view3d.forget_tile(key);
-        let old = self.talls.pop(key);
-        if key.z == bare::ZOOM {
-            // The grids around only change if its tallest buildings did,
-            // which a new build seldom brings.
-            let now = self.tile_cache.peek_tile(key).map(bare::tallest);
-            match (old, now) {
-                (Some(old), Some(now)) if *old == *now => {
-                    self.talls.put(key.clone(), old);
-                }
-                _ => self.view3d.forget_grids_around(key),
-            }
-        }
     }
 
     /// A small flat map of [`INSET_LAYERS`], without names, its water
@@ -1145,54 +1103,6 @@ mod tests {
         assert!(refreshed.lock().unwrap().contains(&parent));
     }
 
-    #[test]
-    fn a_new_build_makes_what_is_kept_from_tiles_gone_from_memory_stale() {
-        let key = TileKey::new(14, 14549, 6451);
-        let (tx, rx) = mpsc::channel();
-        let tile_dir = Builds::new(Some(std::env::temp_dir().join("ttymap-no-such-build-k")));
-        let cache = MapStore::new(
-            Box::new(NoopLane),
-            rx,
-            64,
-            usize::MAX,
-            Some(tile_dir.clone()),
-        );
-        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = whole(cache, styler, 200, 120);
-        pipeline.talls.put(key.clone(), Arc::from(vec![1.0f32]));
-        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
-        assert!(tile_dir.set(std::env::temp_dir().join("ttymap-no-such-build-l")));
-        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
-        assert!(pipeline.talls.contains(&key), "kept through the new build");
-
-        tx.send((key.clone(), decode::decode(&[]).into())).unwrap();
-        pipeline.poll_tiles();
-        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
-        assert!(
-            !pipeline.talls.contains(&key),
-            "dropped once its new copy came"
-        );
-    }
-
-    #[test]
-    fn a_new_copy_with_the_same_tallest_buildings_keeps_them() {
-        let bytes = include_bytes!("../../../tests/fixtures/shinjuku-14-14549-6451.pbf");
-        let key = TileKey::new(14, 14549, 6451);
-        let (cache, tx, root) = stale_on_disk("same-talls", &key, bytes);
-        let styler = Arc::new(Styler::new(ThemeId::Dark, Schema::OpenMapTiles));
-        let mut pipeline = whole(cache, styler, 200, 120);
-        pipeline.tile_cache.load_tiles(std::slice::from_ref(&key));
-        let talls: Arc<[f32]> = bare::tallest(pipeline.tile_cache.peek_tile(&key).unwrap()).into();
-        pipeline.talls.put(key.clone(), talls.clone());
-
-        tx.send((key.clone(), decode::decode(bytes).into()))
-            .unwrap();
-        pipeline.poll_tiles();
-        pipeline.render(&shinjuku(None), &Default::default(), 0.0);
-        assert!(Arc::ptr_eq(&talls, pipeline.talls.peek(&key).unwrap()));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
     /// A cache whose disk has `key` only in an older build than the
     /// current one, and the sender of the tiles its lane brings.
     fn stale_on_disk(
@@ -1252,7 +1162,6 @@ mod tests {
             .collect();
         assert!(!parts.is_empty(), "z14 tiles stand in from it");
         let places = pipeline.places.peek(&key).cloned().expect("its names");
-        pipeline.talls.put(key.clone(), Arc::from(vec![1.0f32]));
         draw(&mut pipeline);
         assert!(Arc::ptr_eq(&places, pipeline.places.peek(&key).unwrap()));
 
@@ -1265,7 +1174,6 @@ mod tests {
             assert!(!Arc::ptr_eq(part, now), "stand-in for {k}");
         }
         assert!(!Arc::ptr_eq(&places, pipeline.places.peek(&key).unwrap()));
-        assert!(!pipeline.talls.contains(&key), "tallest buildings");
         let _ = std::fs::remove_dir_all(&root);
     }
 

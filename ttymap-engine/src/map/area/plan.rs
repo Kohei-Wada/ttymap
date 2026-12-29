@@ -93,9 +93,9 @@ const HORIZON_M: f64 = 150_000.0;
 const FAR_LOD: f64 = 3.0;
 /// The coarsest far tile (`view3d::camera::FAR_MIN_ZOOM`).
 const FAR_MIN_ZOOM: u32 = 3;
-/// The DEM is read at a tile's zoom − 3, and near tiles also at − 1.
-const DEM_COARSER: u32 = 3;
-const DEM_FINER: u32 = 1;
+/// The DEM is read at a tile's zoom − 4, and near tiles also at − 2.
+const DEM_COARSER: u32 = 4;
+const DEM_FINER: u32 = 2;
 /// Metres short of which the 3D view's near tiles never end
 /// (`view3d::camera::NEAR_FLOOR_M`): kept around the area, so a camera
 /// over its edge has the ground in front of it.
@@ -117,7 +117,7 @@ pub struct Plan {
 ///   so zooming out from it shows a whole screen.
 /// - The 3D view's near tiles over `b` and [`NEAR_M`] around it, with the
 ///   elevation their terrain reads.
-/// - Around it, the far ring: for each far zoom `f`, terrain at `f − 3`
+/// - Around it, the far ring: for each far zoom `f`, terrain at `f − 4`
 ///   and roads and water at `f − 2` as far as tiles of `f` are drawn,
 ///   up to the horizon.
 pub fn plan(b: &Bounds) -> Plan {
@@ -198,10 +198,10 @@ fn ranges(b: &Bounds) -> (Vec<Range>, Vec<Range>) {
         if z >= FAR_MIN_ZOOM {
             let tiles = near.range(z);
             vector.push(tiles);
-            dem.push(tiles.under(z - DEM_COARSER));
+            dem.push(tiles.under(z.saturating_sub(DEM_COARSER)));
             dem.push(tiles.under(z - DEM_FINER));
             let far = b.grown(HORIZON_M.min(2.0 * FAR_LOD * width));
-            dem.push(far.range(z).under(z - DEM_COARSER));
+            dem.push(far.range(z).under(z.saturating_sub(DEM_COARSER)));
             vector.push(far.range(z - FAR_VECTOR_COARSER));
         }
     }
@@ -229,7 +229,7 @@ mod tests {
         for z in 0..=14 {
             assert!(p.vector.iter().any(|k| k.z == z), "no z{z}");
         }
-        for z in 0..=13 {
+        for z in 0..=12 {
             assert!(p.dem.iter().any(|k| k.z == z), "no DEM z{z}");
         }
         // The horizon ring reaches past the area at the far zooms.
