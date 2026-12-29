@@ -13,7 +13,7 @@ use super::camera::{Anchor, Camera, Dot, STEP_M};
 use super::labels::Projected;
 use super::look::Colors;
 use super::record::{self, Out};
-use super::scene::{Ground, Label, Scene, Way};
+use super::scene::{Label, Scene, Way};
 use crate::geo::{self, LonLat};
 use crate::map::render::renderer::Renderer;
 use crate::map::tile::PropertyValue;
@@ -115,7 +115,7 @@ impl GlobeTile {
         let water = scene
             .ground
             .iter()
-            .filter(|s| s.what == Ground::Water)
+            .filter(|s| s.what.wet())
             .map(|s| {
                 s.rings
                     .iter()

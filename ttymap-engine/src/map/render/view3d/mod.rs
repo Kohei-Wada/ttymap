@@ -467,7 +467,7 @@ impl Frame<'_> {
     /// Lay the terrain's land cover into `l`, before the ground is drawn.
     fn cover(&self, l: &mut Layers) {
         if self.shading.is_some() {
-            l.cover_dots(self.colors.green, self.colors.wood);
+            l.cover_dots(self.colors.green, self.colors.wood, self.colors.water);
         }
     }
 

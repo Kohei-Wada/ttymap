@@ -2,7 +2,7 @@
 //! to the earth, so each stands in the same place from any tile.
 
 use super::cover::{Cover, WOOD};
-use super::scene::{Ground, Line, Portal, Scene, Shape};
+use super::scene::{Line, Portal, Scene, Shape};
 use crate::geo;
 use crate::map::tile::TileKey;
 
@@ -54,7 +54,7 @@ impl Stands {
             let p = [b.bounds.x, b.bounds.y];
             clear.lines.push((p, p, b.bounds.r + CLEAR_M * metre));
         }
-        for g in scene.ground.iter().filter(|g| g.what == Ground::Water) {
+        for g in scene.ground.iter().filter(|g| g.what.wet()) {
             clear.water.push(&g.rings);
         }
         Self::of(key, |p| cover.at(p) == WOOD, &clear)

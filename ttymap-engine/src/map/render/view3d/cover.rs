@@ -16,14 +16,16 @@ const FINE: usize = 32;
 /// comes from.
 const FAR_COVER_UP: u32 = 2;
 
-/// Land cover cell: none, park, wood, or water (far ground only).
+/// Land cover cell: none, park, wood, wet (near ground only), or water
+/// (far ground only).
 pub(super) const PARK: u8 = 1;
 pub(super) const WOOD: u8 = 2;
-pub(super) const WATER: u8 = 3;
+pub(super) const WET: u8 = 3;
+pub(super) const WATER: u8 = 4;
 /// What a far tile without its water mask yet lies on.
 pub(super) const UNKNOWN: u8 = u8::MAX;
 /// A cell holding `EDGE + k` reads the k-th block of finer cells.
-const EDGE: u16 = 4;
+const EDGE: u16 = 5;
 
 /// Which land cover lies under each of COVER² cells of a tile.
 pub(super) struct Cover {
@@ -35,13 +37,16 @@ pub(super) struct Cover {
 }
 
 impl Cover {
-    /// Parks and woods of the near tile `key`, and its trees.
+    /// Parks, woods and water of the near tile `key`, and its trees.
     pub(super) fn new(key: &TileKey, scene: &Scene) -> Self {
         let shapes: Vec<_> = (scene.ground.iter())
-            .filter_map(|g| match g.what {
-                Ground::Green => Some((&g.rings[..], PARK)),
-                Ground::Wood => Some((&g.rings[..], WOOD)),
-                Ground::Water => None,
+            .map(|g| {
+                let class = match g.what {
+                    Ground::Green => PARK,
+                    Ground::Wood => WOOD,
+                    Ground::Water | Ground::River => WET,
+                };
+                (&g.rings[..], class)
             })
             .collect();
         let mut c = Self::near(&shapes);

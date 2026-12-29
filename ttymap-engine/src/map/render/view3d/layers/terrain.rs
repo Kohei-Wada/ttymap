@@ -4,6 +4,7 @@
 use super::super::camera::Surface;
 use super::super::cover::{self, Patch};
 use super::super::fog::Far;
+use super::super::globe::SEA_DENS;
 use super::super::ground::COVER_DENS;
 use super::super::terrain::{self, Corner};
 use super::far::LAND_DOTS;
@@ -156,9 +157,22 @@ impl Layers {
     }
 
     /// Lay parks and woods on the terrain as the flat ground has them,
-    /// where its slopes have no dots, so the hills still show.
-    pub(in crate::map::render::view3d) fn cover_dots(&mut self, green: Color, wood: Color) {
+    /// where its slopes have no dots, so the hills still show; and water
+    /// over any dots, as level water is drawn, wherever the terrain inside
+    /// it shows.
+    pub(in crate::map::render::view3d) fn cover_dots(
+        &mut self,
+        green: Color,
+        wood: Color,
+        water: Color,
+    ) {
         for i in 0..self.cover.len() {
+            if self.cover[i] == cover::WET {
+                self.face[i] = water;
+                self.line[i] = Color::NONE;
+                self.dens[i] = SEA_DENS;
+                continue;
+            }
             if self.dens[i] > 0 {
                 continue;
             }
