@@ -178,10 +178,6 @@ a hint meant for a person at the keyboard stays out of it. It is set
 after `init.lua` has run, so while plugins load it is always `false`:
 ask it from a tick or later.
 
-`ttymap.api.*`, where `window`, `palette`, `frame` and `ctl` lived
-before, is kept for one release: every name under it is an error that
-names the new place (`ttymap.api.frame.on_tick is now ttymap.on_tick`).
-
 Two things only mean something in a terminal: `ttymap.frame.to_ansi()`
 and colors given as xterm-256 numbers. Everything else is in degrees,
 metres, seconds and text cells.
