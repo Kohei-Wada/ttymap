@@ -22,7 +22,6 @@ use std::collections::HashMap;
 pub use dirs::AppDirs;
 pub use ttymap_engine::config::{CacheConfig, RenderConfig};
 use ttymap_engine::map::MapStateOptions;
-use ttymap_engine::map::tile::TileSource;
 
 /// Raw keybinding overrides built up from `ttymap.keymap.set(...)` /
 /// `ttymap.keymap.del(...)` calls in `init.lua`. Keys are
@@ -64,13 +63,11 @@ pub struct Flags {
     pub lon: Option<f64>,
     pub zoom: Option<f64>,
     pub style: Option<String>,
-    pub source: Option<String>,
 }
 
 impl Config {
-    /// Sets what `flags` gives. Returns what to tell the user about a
-    /// removed `--source`.
-    pub fn apply(&mut self, flags: Flags) -> Option<String> {
+    /// Sets what `flags` gives.
+    pub fn apply(&mut self, flags: Flags) {
         if let Some(v) = flags.lat {
             self.map.lat = Some(v);
         }
@@ -84,9 +81,6 @@ impl Config {
             // The styler turns an unknown name into "dark".
             self.engine.render.style = v;
         }
-        let source = flags.source?;
-        self.engine.tile.source = TileSource::from_name(&source);
-        TileSource::removed_notice(&source)
     }
 }
 
@@ -190,29 +184,14 @@ mod tests {
     #[test]
     fn flags_override_only_what_they_give() {
         let mut cfg = Config::default();
-        let notice = cfg.apply(Flags {
+        cfg.apply(Flags {
             zoom: Some(12.0),
             style: Some("bright".into()),
             ..Default::default()
         });
-        assert_eq!(notice, None);
         assert_eq!(cfg.map.lat, Some(52.51298));
         assert_eq!(cfg.map.zoom, Some(12.0));
         assert_eq!(cfg.engine.render.style, "bright");
-    }
-
-    #[test]
-    fn a_removed_source_falls_back_with_a_notice() {
-        let mut cfg = Config::default();
-        let notice = cfg.apply(Flags {
-            source: Some("mapscii".into()),
-            ..Default::default()
-        });
-        assert_eq!(cfg.engine.tile.source, TileSource::DEFAULT);
-        assert_eq!(
-            notice.as_deref(),
-            Some(r#""mapscii" removed; using openfreemap"#)
-        );
     }
 
     #[test]
