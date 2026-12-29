@@ -92,8 +92,6 @@ camera '{"lon":139.765,"lat":35.625,"zoom":14,"mode":"3d","heading":330,"pitch":
 keys f; sleep 12
 keys a; sleep 2
 shot view moving
-# The close-up: 40 by 18 cells of it, the wingtip, two names and the dials.
-magnify "$out/view.png" "$out/closeup.png" 3184 1536
 
 # The 2D close-up: the flat map of Kanda, Tokyo, without the info window; 40 by 18 cells east
 # of the station, three names, streets and blocks.
@@ -125,13 +123,7 @@ start 120 34 --lat 36.2 --lon 129.8 --zoom 4.6 -c 'ttymap.opt.runtime.window_wid
 palette "Toggle aircraft"; keys Enter; sleep 25
 shot live
 
-# :: the palette over Kyoto, with the Wikipedia articles around it on: one query, no satellites.
-start 120 34 --lat 35.0116 --lon 135.768 --zoom 14 -c 'ttymap.opt.runtime.window_width = 34'
-palette "Toggle wiki"; keys Enter; sleep 12
-palette toggle; sleep 1
-shot palette
-
 # The docs show two of them at the top of the 3D view's page and the flight's.
 mkdir -p "$docs"
 cp "$out/tilt.png" "$docs/3d-view.png"
-cp "$out/fly.png" "$docs/flight.png"
+mv "$out/fly.png" "$docs/flight.png"

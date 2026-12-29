@@ -859,7 +859,7 @@ impl Renderer {
         {
             return None;
         }
-        if !self.labels.write_if_possible(&label, sx, sy, None) {
+        if !self.labels.write_if_possible(&label, sx, sy) {
             return None;
         }
         self.picture

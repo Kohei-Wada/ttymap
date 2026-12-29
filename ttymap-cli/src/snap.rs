@@ -60,10 +60,6 @@ pub struct SnapArgs {
     #[arg(long)]
     pub style: Option<String>,
 
-    /// Tile source (openfreemap). Defaults to the config value.
-    #[arg(long)]
-    pub source: Option<String>,
-
     /// Label language (e.g. "en", "ja"). Defaults to the config value.
     #[arg(long)]
     pub language: Option<String>,
@@ -116,15 +112,12 @@ pub fn run(args: SnapArgs, dirs: Option<AppDirs>) -> Result<(), Box<dyn std::err
         eprintln!("ttymap: {problem}");
     }
 
-    if let Some(notice) = config.apply(config::Flags {
+    config.apply(config::Flags {
         lat: args.lat,
         lon: args.lon,
         zoom: args.zoom,
         style: args.style,
-        source: args.source,
-    }) {
-        eprintln!("ttymap: --source: {notice}");
-    }
+    });
     if let Some(lang) = args.language {
         config.engine.render.language = lang;
     }

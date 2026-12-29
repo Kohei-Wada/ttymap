@@ -95,14 +95,6 @@ impl Styler {
         &self.palette
     }
 
-    pub fn theme(&self) -> ThemeId {
-        self.theme
-    }
-
-    pub fn schema(&self) -> Schema {
-        self.schema
-    }
-
     /// Source layers in paint order for `zoom`.
     pub fn draw_order(&self, zoom: f64) -> &'static [&'static str] {
         match self.schema {

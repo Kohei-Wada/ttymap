@@ -57,11 +57,6 @@ ttymap.opt.cache.memory_mb = 256 -- ...and its size cap in MiB; a dense OpenFree
 ttymap.opt.cache.disk_mb = 512 -- Size cap of ~/.cache/ttymap/ tiles in MiB; least-recently-used go first.
 
 ------------------------------------------------------------
--- ttymap.opt.tile — where map tiles come from.
-------------------------------------------------------------
-ttymap.opt.tile.source = "openfreemap" -- OpenFreeMap (weekly OSM builds), the only source
-
-------------------------------------------------------------
 -- ttymap.opt.runtime — event-loop / overlay redraw rates.
 ------------------------------------------------------------
 ttymap.opt.runtime.poll_timeout_ms = 50 -- Main loop wake interval (20 Hz).

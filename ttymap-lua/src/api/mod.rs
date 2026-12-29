@@ -301,8 +301,9 @@ pub fn install(
                 http::HostHttp::add_methods,
             )?,
         ),
-        ("map", {
-            let map = Namespace::build(
+        (
+            "map",
+            Namespace::build(
                 lua,
                 &build("map"),
                 HostMap::new(
@@ -313,15 +314,8 @@ pub fn install(
                     drivers.clone(),
                 ),
                 HostMap::add_methods,
-            )?;
-            ns::moved(
-                lua,
-                &map,
-                &build("map"),
-                &[("jump", "ttymap.map.set_camera{ lon = lon, lat = lat }")],
-            )?;
-            map
-        }),
+            )?,
+        ),
         (
             "json",
             Namespace::build(

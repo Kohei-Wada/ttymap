@@ -41,7 +41,6 @@ use mlua::{Function, Lua, Table, Value};
 use ttymap_config::Config;
 use ttymap_config::KeybindingOverrides;
 use ttymap_engine::config::{RenderConfig, Sky, SkyTime};
-use ttymap_engine::map::tile::TileSource;
 use ttymap_engine::theme::{Color, ColorOverrides, Indexed};
 use ttymap_shared::key::parse_key_binding;
 
@@ -254,10 +253,6 @@ fn build_opt_table(lua: &Lua, d: &Config) -> mlua::Result<Table> {
     cache.set("disk_mb", d.engine.cache.disk_mb)?;
     opt.set("cache", cache)?;
 
-    let tile = lua.create_table()?;
-    tile.set("source", d.engine.tile.source.name())?;
-    opt.set("tile", tile)?;
-
     let runtime = lua.create_table()?;
     runtime.set("poll_timeout_ms", d.runtime.poll_timeout_ms)?;
     runtime.set("overlay_redraw_ms", d.runtime.overlay_redraw_ms)?;
@@ -360,15 +355,6 @@ pub(crate) fn read_problems(lua: &Lua, render: &mut RenderConfig) -> Vec<String>
     match read_sky(&sky) {
         Ok(sky) => render.sky = sky,
         Err(problem) => problems.push(format!("ttymap.opt.render.sky: {problem}")),
-    }
-    let source = lua
-        .globals()
-        .get::<Table>("ttymap")
-        .and_then(|t| t.get::<Table>("opt"))
-        .and_then(|t| t.get::<Table>("tile"))
-        .and_then(|t| t.get::<String>("source"));
-    if let Some(notice) = source.ok().and_then(|s| TileSource::removed_notice(&s)) {
-        problems.push(format!("ttymap.opt.tile.source: {notice}"));
     }
     let command = lua
         .globals()
@@ -473,12 +459,6 @@ const OPTIONS: &[(&str, &str, SetOption)] = &[
     }),
     ("runtime", "show_ui", |_, v, c| {
         c.runtime.show_ui = boolean(v)?.unwrap_or(c.runtime.show_ui);
-        Ok(())
-    }),
-    ("tile", "source", |_, v, c| {
-        if let Some(name) = string(v)? {
-            c.engine.tile.source = TileSource::from_name(&name);
-        }
         Ok(())
     }),
 ];
@@ -798,31 +778,6 @@ mod tests {
     }
 
     #[test]
-    fn opt_tile_source_overrides_default() {
-        let (cfg, _) = run(r#"ttymap.opt.tile.source = "openfreemap""#);
-        assert_eq!(cfg.engine.tile.source, TileSource::OpenFreeMap);
-    }
-
-    #[test]
-    fn opt_tile_source_unknown_falls_back_to_default() {
-        let (cfg, _) = run(r#"ttymap.opt.tile.source = "nope""#);
-        assert_eq!(cfg.engine.tile.source, TileSource::DEFAULT);
-    }
-
-    #[test]
-    fn opt_tile_source_removed_falls_back_and_tells_the_user() {
-        let (cfg, _) = run(r#"ttymap.opt.tile.source = "mapscii""#);
-        assert_eq!(cfg.engine.tile.source, TileSource::DEFAULT);
-        let (_, problems) = read_opt_problems(r#"ttymap.opt.tile.source = "mapscii""#);
-        assert_eq!(
-            problems,
-            [r#"ttymap.opt.tile.source: "mapscii" removed; using openfreemap"#]
-        );
-        let (_, problems) = read_opt_problems(r#"ttymap.opt.tile.source = "openfreemap""#);
-        assert!(problems.is_empty());
-    }
-
-    #[test]
     fn opt_runtime_engine_command_is_a_list_of_words() {
         let (cfg, _) = run(
             r#"ttymap.opt.runtime.engine_command = { "ssh", "-T", "far", "ttymap", "engine-worker" }"#,
@@ -1020,10 +975,6 @@ mod tests {
                 "ttymap.opt.render.language = true",
                 "ttymap.opt.render.language: expected a string, got true",
             ),
-            (
-                "ttymap.opt.tile.source = 1",
-                "ttymap.opt.tile.source: expected a string, got 1",
-            ),
         ] {
             let (cfg, _) = run(source);
             let r = &cfg.engine.render;
@@ -1049,7 +1000,6 @@ mod tests {
                 (d.engine.cache.tiles, d.runtime.show_ui),
                 "{source}"
             );
-            assert_eq!(cfg.engine.tile.source, d.engine.tile.source, "{source}");
             let (_, problems) = read_opt_problems(source);
             assert_eq!(problems, [problem], "{source}");
         }
@@ -1061,7 +1011,7 @@ mod tests {
             ttymap.opt.render.terrain = nil; ttymap.opt.render.blocks = nil
             ttymap.opt.render.stars = nil; ttymap.opt.cache.tiles = nil
             ttymap.opt.runtime.show_ui = nil; ttymap.opt.render.style = nil
-            ttymap.opt.render.language = nil; ttymap.opt.tile.source = nil
+            ttymap.opt.render.language = nil
         ";
         let (cfg, _) = run(source);
         let d = Config::default();
@@ -1072,7 +1022,6 @@ mod tests {
         assert_eq!(cfg.runtime.show_ui, d.runtime.show_ui);
         assert_eq!(cfg.engine.render.style, d.engine.render.style);
         assert_eq!(cfg.engine.render.language, d.engine.render.language);
-        assert_eq!(cfg.engine.tile.source, d.engine.tile.source);
         let (_, problems) = read_opt_problems(source);
         assert!(problems.is_empty(), "{problems:?}");
     }
@@ -1083,7 +1032,7 @@ mod tests {
             ttymap.opt.render.terrain = false; ttymap.opt.render.blocks = false
             ttymap.opt.render.stars = false; ttymap.opt.cache.tiles = false
             ttymap.opt.runtime.show_ui = false; ttymap.opt.render.style = "bright"
-            ttymap.opt.render.language = "ja"; ttymap.opt.tile.source = "openfreemap"
+            ttymap.opt.render.language = "ja"
             ttymap.opt.render.sky = "evening"; ttymap.opt.render.truecolor = false
         "#;
         let (cfg, _) = run(source);

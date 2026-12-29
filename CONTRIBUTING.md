@@ -68,8 +68,7 @@ a PR. The first `cargo test` in a clone installs it. A changed hook replaces
 yours only after `cargo clean -p cargo-husky` and the next `cargo test`.
 
 Docs are part of done. When you change a key, flag, option or module,
-grep `README.md`, `CLAUDE.md` and `docs/` for it in the same PR. Each
-fact lives in one file; other files link to it.
+grep `README.md`, `CLAUDE.md` and `docs/` for it in the same PR.
 
 ## Docs
 

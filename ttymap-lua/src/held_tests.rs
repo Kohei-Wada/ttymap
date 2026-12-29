@@ -157,15 +157,3 @@ fn with_releases_the_newest_direction_down_wins_until_let_go() {
         assert(keys:value("side", 0) == 0)
     "#);
 }
-
-#[test]
-fn the_plugins_copy_for_an_older_ttymap_is_the_runtimes_file() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let read = |p: &str| std::fs::read_to_string(root.join(p)).expect(p);
-    let lib = read("runtime/lua/ttymap/held.lua");
-    let copy = read("plugins/lua/ttymap/held.lua");
-    let header = copy
-        .strip_suffix(lib.as_str())
-        .expect("the copy ends with the runtime's file");
-    assert!(header.lines().all(|l| l.starts_with("--")), "{header}");
-}

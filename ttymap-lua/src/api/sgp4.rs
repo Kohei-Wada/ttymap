@@ -132,15 +132,7 @@ struct TleInner {
     constants: Constants,
 }
 
-impl UserData for LuaTle {
-    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
-        methods.add_method("name", |_, _, _: mlua::MultiValue| -> mlua::Result<()> {
-            Err(mlua::Error::runtime(
-                "tle:name() is gone: the name is the line above the TLE's two lines (see docs/migrating.md)",
-            ))
-        });
-    }
-}
+impl UserData for LuaTle {}
 
 // ── parse helpers ──────────────────────────────────────────────────
 

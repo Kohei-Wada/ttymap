@@ -723,53 +723,6 @@ fn a_user_init_lua_that_loads_notifies_nothing() {
 }
 
 #[test]
-fn an_old_settings_module_shows_the_new_lines() {
-    let init = "require('ttymap.aircraft').client_id = 'me'\n";
-    let notes = load_user_config("init-old-aircraft", &[("init.lua", init)]);
-    assert!(
-        notes.contains("init.lua:1: ttymap.aircraft is gone"),
-        "{notes}"
-    );
-    assert!(
-        notes.contains(
-            r#"{ "ttymap/ttymap-aircraft", opts = { client_id = "...", client_secret = "..." } }"#
-        ),
-        "{notes}"
-    );
-}
-
-#[test]
-fn an_old_config_function_shows_the_new_lines() {
-    let vm = PackVm::new("old-tps-config");
-    vm.fake_checkout(
-        ID,
-        &[
-            ("lua/plugin/tps.lua", &with_setup("tps")),
-            (
-                "lua/tps/config.lua",
-                &std::fs::read_to_string(
-                    crate::test_support::fetched_plugins().join("tps/config.lua"),
-                )
-                .unwrap(),
-            ),
-        ],
-    );
-    vm.exec(
-        r#"require("ttymap.pack").setup({ { "o/r", config = function()
-            require("tps.config").default = "fighter"
-        end } })"#,
-    );
-    assert_eq!(vm.record(), "tps");
-    assert!(
-        vm.notes().contains(
-            r#"r: config failed: tps.config is gone: set opts.tps; drop config and write { "Kohei-Wada/ttymap", opts = { tps = { default = "fighter" } } }"#
-        ),
-        "{}",
-        vm.notes()
-    );
-}
-
-#[test]
 fn a_user_init_lua_error_notifies_its_file_line_and_message() {
     let mine = "lua/mine.lua";
     for (name, files, note) in [

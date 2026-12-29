@@ -94,11 +94,6 @@ impl EventBus {
         before != bucket.len()
     }
 
-    /// Total subscriber count across every bucket.
-    pub fn len(&self) -> usize {
-        self.subscribers.borrow().values().map(|v| v.len()).sum()
-    }
-
     /// Number of subscribers registered for one event name.
     pub fn count(&self, event_name: &str) -> usize {
         self.subscribers
@@ -106,10 +101,6 @@ impl EventBus {
             .get(event_name)
             .map(|v| v.len())
             .unwrap_or(0)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.subscribers.borrow().values().all(|v| v.is_empty())
     }
 
     /// Fan an [`Event`] out to every subscriber registered under
