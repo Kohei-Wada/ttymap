@@ -350,7 +350,7 @@ local function manage(p)
     local head = runner.head(p.dir)
     p.commit = head
     local lockfile = read_lockfile(p)
-    local at_lock = head and lockfile and lock.matches(lockfile[p.id], p, head)
+    local at_lock = head and lockfile and lock.matches(lockfile[p.id], p, head) and (not p.pin or head == p.pin)
     if not lockfile then
         p.state, p.message = "failed", "cannot read " .. lock.name(p)
     end

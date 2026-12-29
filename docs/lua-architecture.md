@@ -140,7 +140,7 @@ at a runtime layer with its own `init.lua`.
 start; `runtime/init.lua` requires them. `plugins/lua/plugin/` and
 repositories in the ttymap org hold the ones `ttymap.pack` fetches;
 `runtime/lua/ttymap/pack/defaults.lua` names them and pins the org's to a
-tag. A directory plugin's entry is
+tag's commit. A directory plugin's entry is
 `<plugin>/init.lua`; its other files load as `require
 "plugin.<plugin>.<name>"`.
 

@@ -129,10 +129,11 @@ end
 
 -- parse(entry) -> package | nil, err
 --
--- package = { id, name, url, source, version?, root?, local_dir?, main?,
--- plugins?, opts?, keyed, config?, enabled, bundled, follows }. `url` is
--- what git gets; `source` is `url` without secrets. `bundled` marks a
--- default repository, `follows` that its version is the default one.
+-- package = { id, name, url, source, version?, pin?, root?, local_dir?,
+-- main?, plugins?, opts?, keyed, config?, enabled, bundled, follows }.
+-- `url` is what git gets; `source` is `url` without secrets. `bundled`
+-- marks a default repository, `follows` that its version is the default
+-- one; `pin` is then the commit of that version, the only one fetched.
 -- Only ttymap's own repository has `plugins` here, with `opts` keyed by
 -- plugin name; another gets its one plugin, `main` or the one found,
 -- when it is loaded.
@@ -193,6 +194,7 @@ function M.parse(entry)
         url = url,
         source = without_secrets(url),
         version = version,
+        pin = follows and default.commit or nil,
         root = root,
         local_dir = dir and dir:gsub("[/\\]+$", ""),
         main = main,

@@ -2,13 +2,18 @@
 # with this build, one per line: repository and full commit. The job
 # fails when one of them raises an error.
 #
-# A pin moves only here, in the change that needs it: when a ttymap change
+# A pin moves in the change that needs it: when a ttymap change
 # breaks a plugin, push the plugin's fix to its repository first (a branch
 # is enough), then point its line at that commit in the same pull request
 # as the ttymap change. Until then the old pin keeps loading the old code,
 # so a plugin repository that is not updated yet cannot turn main red; a
 # plugin that does not work with this build at any pushed commit is
 # commented out with the reason.
+#
+# A plugin that ttymap loads by default is fetched at the commit in
+# runtime/lua/ttymap/pack/defaults.lua, and its line here must name the
+# same one (pack_tests.rs checks): release its fix as a tag first, then
+# move both to that tag's commit.
 ttymap/ttymap-hello 80e07a4a1a5bc6201808ffabc60a37202146406b
 ttymap/ttymap-aircraft 99cca5367a4889efacbf72272f86b84ca5493e8e
 ttymap/ttymap-geo-quiz 5d4893631a88a930a6be85e30fef3c523868c0b9
