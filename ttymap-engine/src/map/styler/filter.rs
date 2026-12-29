@@ -7,15 +7,8 @@ pub enum Filter {
     NotEq(String, PropertyValue),
     In(String, Vec<PropertyValue>),
     NotIn(String, Vec<PropertyValue>),
-    Has(String),
-    NotHas(String),
-    Gt(String, f64),
-    Gte(String, f64),
-    Lt(String, f64),
     Lte(String, f64),
     All(Vec<Filter>),
-    Any(Vec<Filter>),
-    None(Vec<Filter>),
 }
 
 impl Filter {
@@ -26,27 +19,11 @@ impl Filter {
             Filter::NotEq(key, val) => props.get(key.as_str()) != Some(val),
             Filter::In(key, vals) => props.get(key.as_str()).is_some_and(|v| vals.contains(v)),
             Filter::NotIn(key, vals) => props.get(key.as_str()).is_none_or(|v| !vals.contains(v)),
-            Filter::Has(key) => props.contains_key(key.as_str()),
-            Filter::NotHas(key) => !props.contains_key(key.as_str()),
-            Filter::Gt(key, val) => props
-                .get(key.as_str())
-                .and_then(|v| v.as_f64())
-                .is_some_and(|n| n > *val),
-            Filter::Gte(key, val) => props
-                .get(key.as_str())
-                .and_then(|v| v.as_f64())
-                .is_some_and(|n| n >= *val),
-            Filter::Lt(key, val) => props
-                .get(key.as_str())
-                .and_then(|v| v.as_f64())
-                .is_some_and(|n| n < *val),
             Filter::Lte(key, val) => props
                 .get(key.as_str())
                 .and_then(|v| v.as_f64())
                 .is_some_and(|n| n <= *val),
             Filter::All(filters) => filters.iter().all(|f| f.eval(props)),
-            Filter::Any(filters) => filters.iter().any(|f| f.eval(props)),
-            Filter::None(filters) => !filters.iter().any(|f| f.eval(props)),
         }
     }
 }
@@ -91,10 +68,10 @@ mod tests {
     }
 
     #[test]
-    fn test_gt() {
+    fn test_lte() {
         let p = props(&[("admin_level", n(4.0))]);
-        assert!(Filter::Gte("admin_level".into(), 4.0).eval(&p));
-        assert!(!Filter::Gt("admin_level".into(), 4.0).eval(&p));
+        assert!(Filter::Lte("admin_level".into(), 4.0).eval(&p));
+        assert!(!Filter::Lte("admin_level".into(), 3.0).eval(&p));
     }
 
     #[test]
@@ -103,16 +80,6 @@ mod tests {
         let f = Filter::All(vec![
             Filter::Eq("class".into(), s("motorway")),
             Filter::Eq("structure".into(), s("bridge")),
-        ]);
-        assert!(f.eval(&p));
-    }
-
-    #[test]
-    fn test_none() {
-        let p = props(&[("structure", s("none"))]);
-        let f = Filter::None(vec![
-            Filter::Eq("structure".into(), s("bridge")),
-            Filter::Eq("structure".into(), s("tunnel")),
         ]);
         assert!(f.eval(&p));
     }

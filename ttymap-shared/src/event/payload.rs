@@ -17,16 +17,6 @@ pub enum Level {
 }
 
 impl Level {
-    /// Stable string form crossing the Lua boundary
-    /// (`{ level = "info" | "warn" | "error" }`).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Info => "info",
-            Self::Warn => "warn",
-            Self::Error => "error",
-        }
-    }
-
     /// What [`Self::parse`] reads.
     pub const NAMES: &'static [&'static str] = &["info", "warn", "error"];
 

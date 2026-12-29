@@ -34,9 +34,9 @@ impl LabelBuffer {
         self.tree = RTree::new();
     }
 
-    pub fn write_if_possible(&mut self, text: &str, x: f64, y: f64, margin: Option<f64>) -> bool {
-        if self.has_space(text, x, y, margin) {
-            let entry = Self::calculate_area(text, x, y, margin.unwrap_or(self.default_margin));
+    pub fn write_if_possible(&mut self, text: &str, x: f64, y: f64) -> bool {
+        if self.has_space(text, x, y) {
+            let entry = Self::calculate_area(text, x, y, self.default_margin);
             self.tree.insert(entry);
             true
         } else {
@@ -49,8 +49,8 @@ impl LabelBuffer {
         self.tree.insert(Self::calculate_area(text, x, y, 0.0));
     }
 
-    fn has_space(&self, text: &str, x: f64, y: f64, margin: Option<f64>) -> bool {
-        let area = Self::calculate_area(text, x, y, margin.unwrap_or(self.default_margin));
+    fn has_space(&self, text: &str, x: f64, y: f64) -> bool {
+        let area = Self::calculate_area(text, x, y, self.default_margin);
         let envelope = area.envelope();
         self.tree
             .locate_in_envelope_intersecting(envelope)
@@ -87,15 +87,15 @@ mod tests {
     #[test]
     fn test_first_label_always_fits() {
         let mut buf = LabelBuffer::new();
-        let result = buf.write_if_possible("Hello", 0.0, 0.0, None);
+        let result = buf.write_if_possible("Hello", 0.0, 0.0);
         assert!(result);
     }
 
     #[test]
     fn test_overlapping_labels_rejected() {
         let mut buf = LabelBuffer::new();
-        let first = buf.write_if_possible("Hello", 10.0, 10.0, None);
-        let second = buf.write_if_possible("Hello", 10.0, 10.0, None);
+        let first = buf.write_if_possible("Hello", 10.0, 10.0);
+        let second = buf.write_if_possible("Hello", 10.0, 10.0);
         assert!(first);
         assert!(!second);
     }
@@ -103,8 +103,8 @@ mod tests {
     #[test]
     fn test_distant_labels_both_fit() {
         let mut buf = LabelBuffer::new();
-        let first = buf.write_if_possible("Hi", 0.0, 0.0, None);
-        let second = buf.write_if_possible("Hi", 1000.0, 1000.0, None);
+        let first = buf.write_if_possible("Hi", 0.0, 0.0);
+        let second = buf.write_if_possible("Hi", 1000.0, 1000.0);
         assert!(first);
         assert!(second);
     }
@@ -112,9 +112,9 @@ mod tests {
     #[test]
     fn test_clear_allows_reuse() {
         let mut buf = LabelBuffer::new();
-        buf.write_if_possible("Hello", 10.0, 10.0, None);
+        buf.write_if_possible("Hello", 10.0, 10.0);
         buf.clear();
-        let result = buf.write_if_possible("Hello", 10.0, 10.0, None);
+        let result = buf.write_if_possible("Hello", 10.0, 10.0);
         assert!(result);
     }
 
@@ -130,9 +130,9 @@ mod tests {
         // A 1-cell "X" at x = 18 → [13, 24]: collides under bytes (13 < 17),
         // fits under display width (13 > 11).
         let mut buf = LabelBuffer::new();
-        assert!(buf.write_if_possible("Москва", 0.0, 0.0, None));
+        assert!(buf.write_if_possible("Москва", 0.0, 0.0));
         assert!(
-            buf.write_if_possible("X", 18.0, 0.0, None),
+            buf.write_if_possible("X", 18.0, 0.0),
             "non-ASCII labels must reserve display width, not UTF-8 byte length"
         );
     }
@@ -143,9 +143,9 @@ mod tests {
         // Bytes: [-5, 14]. Display: [-5, 11]. "X" at x = 17 → [12, 23]:
         // collides under bytes (12 < 14), fits under display (12 > 11).
         let mut buf = LabelBuffer::new();
-        assert!(buf.write_if_possible("東京都", 0.0, 0.0, None));
+        assert!(buf.write_if_possible("東京都", 0.0, 0.0));
         assert!(
-            buf.write_if_possible("X", 17.0, 0.0, None),
+            buf.write_if_possible("X", 17.0, 0.0),
             "CJK labels must reserve double-width per char, not UTF-8 bytes"
         );
     }
