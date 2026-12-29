@@ -6,7 +6,6 @@ use ttymap_app::input::thread::InputHandle;
 use ttymap_cli::Command as Subcommand;
 use ttymap_config::{AppDirs, Config, Flags};
 use ttymap_engine::map::state::MapState;
-use ttymap_shared::event::{Event, Level};
 use ttymap_tui::app_event::AppEvent;
 use ttymap_tui::theme::ThemeId;
 
@@ -57,10 +56,6 @@ struct Cli {
     /// Style preset (dark, bright)
     #[arg(long)]
     style: Option<String>,
-
-    /// Tile source (openfreemap)
-    #[arg(long)]
-    source: Option<String>,
 
     /// Hide UI chrome: info readouts, scale bar, compass, attribution
     #[arg(long)]
@@ -249,12 +244,11 @@ fn run_event_loop(
     lua.handle.set_scripted(
         cli.startup.is_some() || cli.no_ui || cli.headless || cli.record.is_some() || listening,
     );
-    let source_notice = config.apply(Flags {
+    config.apply(Flags {
         lat: cli.lat,
         lon: cli.lon,
         zoom: cli.zoom,
         style: cli.style,
-        source: cli.source,
     });
     if cli.no_ui {
         config.runtime.show_ui = false;
@@ -267,14 +261,6 @@ fn run_event_loop(
     );
 
     let (event_tx, event_rx) = std::sync::mpsc::channel();
-    if let Some(notice) = source_notice {
-        log::warn!("--source: {notice}");
-        let _ = event_tx.send(AppEvent::Bus(Event::Notify {
-            message: format!("--source: {notice}"),
-            level: Level::Warn,
-        }));
-    }
-
     #[cfg(unix)]
     let _control = listen(cli.listen, cli.listen_lua, &event_tx)?;
 

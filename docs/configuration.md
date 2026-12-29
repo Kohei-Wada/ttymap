@@ -79,7 +79,6 @@ Top-level namespaces:
 | `ttymap.opt.render` | style preset, label language, [3D terrain](#terrain), [3D sky](#sky), [24-bit colors](#colors), [cell shape](#cell-shape) |
 | `ttymap.opt.colors` | [your own colors](#colors) |
 | `ttymap.opt.cache` | memory and disk cache sizes, on-disk persist toggle |
-| `ttymap.opt.tile` | tile source: `"openfreemap"`, the only one (weekly OSM builds); the removed `"mapscii"` falls back to it with a notice |
 | `ttymap.opt.runtime` | poll/redraw cadence, window width (`window_width`), UI chrome visibility, [the engine's command](install.md#the-engine-on-another-machine) |
 | `ttymap.opt.windows` | [where each window sits](#windows) |
 | `require("ttymap.here")` | the geoip endpoint of *Jump to here* (`endpoint`); other plugins take options in [`ttymap.pack`](plugins-from-git.md#choosing-plugins) |

@@ -38,7 +38,7 @@ use super::decode::{self, DecodedTile};
 use super::fetch::http::{self, HttpFetcher};
 use super::fetch::{FetchError, TileFetcher};
 use super::key::TileKey;
-use super::source::{REMOVED, TileSource};
+use super::source::TileSource;
 use super::store::Weighed;
 
 const RESOLVE_RETRY: Duration = Duration::from_secs(30);
@@ -506,19 +506,18 @@ impl DiskBudget {
         })
     }
 
-    /// Startup pass: drop the pre-#443 layout and removed sources'
-    /// tiles, then enforce the cap.
+    /// Startup pass: enforce the cap.
     pub fn start(self: &Arc<Self>) {
-        self.spawn(true);
+        self.spawn();
     }
 
     pub fn note_write(self: &Arc<Self>) {
         if self.writes.fetch_add(1, Ordering::Relaxed) % CHECK_EVERY == CHECK_EVERY - 1 {
-            self.spawn(false);
+            self.spawn();
         }
     }
 
-    fn spawn(self: &Arc<Self>, startup: bool) {
+    fn spawn(self: &Arc<Self>) {
         if self.running.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -532,44 +531,8 @@ impl DiskBudget {
                 }
             }
             let _done = Done(&this.running);
-            if startup {
-                remove_legacy_layout(&this.root);
-            }
             evict(&this.root, this.max_bytes);
         });
-    }
-}
-
-/// Before #443 tiles lived in `{root}/{z}/` with no source directory,
-/// and before #463 in `{root}/{source}/{z}/` with no build directory.
-/// Neither can be attributed to a build; delete them. A removed
-/// source's directory is outside [`evict`]'s budget, so it goes too.
-pub fn remove_legacy_layout(root: &Path) {
-    let sources = TileSource::ALL.map(|s| root.join(s.name()));
-    for dir in std::iter::once(root).chain(sources.iter().map(PathBuf::as_path)) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let legacy = entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| is_zoom_dir(n) || (dir == root && REMOVED.contains(&n)));
-            if legacy && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                let path = entry.path();
-                let (files, bytes) = tree_size(&path);
-                match fs::remove_dir_all(&path) {
-                    Ok(()) => log::info!(
-                        "tile cache: removed legacy {} ({files} files, {} KiB)",
-                        path.display(),
-                        bytes / 1024
-                    ),
-                    Err(e) => {
-                        log::warn!("tile cache: removing legacy {} failed: {e}", path.display())
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -577,6 +540,7 @@ fn is_zoom_dir(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit())
 }
 
+#[cfg(test)]
 fn tree_size(dir: &Path) -> (usize, u64) {
     let mut files = Vec::new();
     walk(dir, &mut files);
@@ -898,28 +862,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_layout_and_removed_sources_go_and_sources_are_kept() {
-        let root = TempDir::new("disk-legacy");
-        plant(&root.0.join("12/1-1.pbf"), 10, Duration::ZERO);
-        plant(&root.0.join("3/0-0.pbf"), 10, Duration::ZERO);
-        plant(
-            &root.0.join("openfreemap/b1/12/1-1.pbf"),
-            10,
-            Duration::ZERO,
-        );
-        plant(&root.0.join("mapscii/12/1-1.pbf"), 10, Duration::ZERO);
-        plant(&root.0.join("lua-http/x"), 10, Duration::ZERO);
-
-        remove_legacy_layout(&root.0);
-
-        assert!(!root.0.join("12").exists());
-        assert!(!root.0.join("3").exists());
-        assert!(root.0.join("openfreemap/b1/12/1-1.pbf").exists());
-        assert!(!root.0.join("mapscii").exists());
-        assert!(root.0.join("lua-http").exists());
-    }
-
-    #[test]
     fn read_tile_refreshes_an_old_mtime() {
         let dir = TempDir::new("disk-touch");
         let key = TileKey::new(14, 1, 2);
@@ -1069,26 +1011,6 @@ mod tests {
         // Then the least recently used, whatever its build.
         assert_eq!(evict(&root.0, 2500), (1, 1000));
         assert!(!root.0.join("openfreemap/b1/14/0-0.pbf").exists());
-    }
-
-    #[test]
-    fn zoom_dirs_of_the_pre_build_layout_go() {
-        let root = TempDir::new("disk-legacy-builds");
-        plant(&root.0.join("openfreemap/14/1-1.pbf"), 10, Duration::ZERO);
-        plant(
-            &root.0.join("openfreemap/b1/14/1-1.pbf"),
-            10,
-            Duration::ZERO,
-        );
-        plant(
-            &root.0.join("openfreemap/b0/14/1-1.pbf"),
-            10,
-            Duration::ZERO,
-        );
-        remove_legacy_layout(&root.0);
-        assert!(!root.0.join("openfreemap/14").exists());
-        assert!(root.0.join("openfreemap/b1/14/1-1.pbf").exists());
-        assert!(root.0.join("openfreemap/b0/14/1-1.pbf").exists());
     }
 
     fn tilejson(build: &str) -> String {
