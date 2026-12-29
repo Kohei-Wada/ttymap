@@ -50,9 +50,8 @@ The ground is split by depth so each piece is drawn once.
 
 - Each tile's ground is a 32×32 grid from Terrarium PNGs read at the
   tile's zoom − 3 (one cell, one DEM pixel), rasterized into a terrain
-  depth buffer. Water areas color the terrain inside them; all but
-  rivers also lie level at their shore's mean height where that stands
-  above the ground.
+  depth buffer. Water colors the terrain it covers; lakes and seas lie
+  level.
 - **The lower of two reads.** Coarse DEM tiles ring along shores
   (hundreds of metres up and down where the ground is flat); finer ones
   stand building clusters up as hills. Near tiles are also read two
