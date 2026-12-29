@@ -6,6 +6,13 @@
 local M = {}
 
 M.lines = {
+    ["0.21.0"] = {
+        { "Boats on small rivers", "ttymap-boats goes up rivers, canals and streams" },
+        { "Truer ground in 3D", "Heights from Mapterhorn, closer to the real ones" },
+        { "Smoother far jumps in 3D", "About twice the frames on a laptop" },
+        { "Rivers and bays filled in 3D", "Water reaches its banks on uneven ground" },
+        { "tile.source is gone", "Delete the line that sets it from your init.lua" },
+    },
     ["0.20.0"] = {
         { "Drive a boat", "ttymap-boats: add it to ttymap.pack in init.lua" },
         { "Ride the dragon", "ttymap-creatures now adds it to Fly by itself" },
