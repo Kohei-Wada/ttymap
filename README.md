@@ -46,7 +46,7 @@ Drive a car, ride a dragon, see the wind: browse the [ttymap org](https://github
 - [ttymap-cars](https://github.com/ttymap/ttymap-cars): a coupe, a kei truck, a city bus and more to drive through the streets.
 - [ttymap-boats](https://github.com/ttymap/ttymap-boats): a speedboat, a jet ski and a ferry to drive on the water.
 - [ttymap-creatures](https://github.com/ttymap/ttymap-creatures): a dragon, whales, a wyvern and a phoenix to fly with, and a dragon to ride.
-- [ttymap-weather](https://github.com/ttymap/ttymap-weather): the wind on the map, as arrows or drifting trails, the weather at a point, and, if you turn it on, clouds, rain and snow in the 3D sky, from Open-Meteo.
+- [ttymap-weather](https://github.com/ttymap/ttymap-weather): the wind on the map, the weather at a point, and, optionally, clouds, rain and snow in the 3D sky.
 - [ttymap-demos](https://github.com/ttymap/ttymap-demos): scripted scenes for the 3D view.
 
 Name the ones you want in `~/.config/ttymap/init.lua`, and ttymap fetches them on its next start:
