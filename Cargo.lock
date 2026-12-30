@@ -2776,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "ttymap-app"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "base64 0.23.1",
  "cargo-husky",
@@ -2804,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "ttymap-cli"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -2817,7 +2817,7 @@ dependencies = [
 
 [[package]]
 name = "ttymap-config"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "directories",
  "ttymap-engine",
@@ -2825,7 +2825,7 @@ dependencies = [
 
 [[package]]
 name = "ttymap-engine"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "criterion",
  "crossbeam-channel",
@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "ttymap-lua"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "libc",
  "log",
@@ -2869,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "ttymap-shared"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "serde",
  "ttymap-engine",
@@ -2877,7 +2877,7 @@ dependencies = [
 
 [[package]]
 name = "ttymap-tui"
-version = "0.21.0"
+version = "0.22.0"
 dependencies = [
  "compact_str",
  "log",

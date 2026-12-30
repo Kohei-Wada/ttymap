@@ -8,9 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-ttymap-engine = { path = "../ttymap-engine", version = "0.21.0" }
-ttymap-shared = { path = "../ttymap-shared", version = "0.21.0" }
-ttymap-config = { path = "../ttymap-config", version = "0.21.0" }
+ttymap-engine = { path = "../ttymap-engine", version = "0.22.0" }
+ttymap-shared = { path = "../ttymap-shared", version = "0.22.0" }
+ttymap-config = { path = "../ttymap-config", version = "0.22.0" }
 ratatui = { version = "0.30", default-features = false, features = ["std", "layout-cache", "underline-color"] }
 serde_json = "1"
 unicode-width = "0.2"
