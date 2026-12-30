@@ -63,8 +63,8 @@ How each one handles, its speeds and its camera steps:
 - A plane meeting a wall slides along it and turns with it, or, met head
   on, climbs its face; it keeps 2.5 m over roofs. A bridge deck is a
   roof from above and stops it from below and at its side; under a
-  high one it flies through. Where the buildings are not loaded yet,
-  it flies through.
+  high one it flies through, as before buildings are loaded.
+  [Trees](plugin-world.md#trees) stop it too.
 - Looking up or down turns the chase camera round the plane, the plane
   three quarters down the view; it stays 2 m over the ground or roofs.
   The view tilts only as far as keeps a close plane whole. A wall

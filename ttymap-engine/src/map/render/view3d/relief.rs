@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::blocks::{self, Blocks, FRAME_POINTS, KeptBlocks, SentBlocks};
 use super::camera::Anchor;
+use super::stands::Stands;
 use super::terrain::TileGround;
 use crate::geo;
 use crate::map::Held;
@@ -49,6 +50,10 @@ pub struct Relief {
     /// sorted.
     #[serde(default)]
     pub(super) blocks: Vec<((i32, i32), blocks::Shared)>,
+    /// The trees of the near tiles on terrain about the eye, by wrapped
+    /// `(x, y)`, sorted.
+    #[serde(default)]
+    pub(super) trees: Vec<((i32, i32), NearStands)>,
     /// The height the camera was held at through a pan, if it was.
     #[serde(default)]
     pub(super) held: Option<Held>,
@@ -59,6 +64,7 @@ fn square() -> f64 {
 }
 
 type NearGrid = Shared<Arc<Grid>>;
+type NearStands = Shared<Arc<Stands>>;
 
 /// A far tile's grid and the cells across and down it was meshed with.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -84,11 +90,12 @@ impl<G> Shared<G> {
     }
 }
 
-/// The grids an engine has sent: the near ones, and the far ones, which
-/// cross in whole metres.
+/// The grids an engine has sent, the near ones, and the far ones, which
+/// cross in whole metres; and the trees.
 pub struct SentGrids {
     near: LruCache<u64, ()>,
     far: LruCache<u64, ()>,
+    trees: LruCache<u64, ()>,
 }
 
 impl Default for SentGrids {
@@ -97,6 +104,7 @@ impl Default for SentGrids {
         SentGrids {
             near: LruCache::new(n),
             far: LruCache::new(n),
+            trees: LruCache::new(n),
         }
     }
 }
@@ -112,10 +120,11 @@ impl SentGrids {
     }
 }
 
-/// The grids the parent was sent.
+/// The grids and trees the parent was sent.
 pub struct KeptGrids {
     near: LruCache<u64, Arc<Grid>>,
     far: LruCache<u64, Metres>,
+    trees: LruCache<u64, Arc<Stands>>,
 }
 
 impl Default for KeptGrids {
@@ -124,6 +133,7 @@ impl Default for KeptGrids {
         KeptGrids {
             near: LruCache::new(n),
             far: LruCache::new(n),
+            trees: LruCache::new(n),
         }
     }
 }
@@ -199,8 +209,25 @@ impl Relief {
             grids: Vec::new(),
             far_grids: Vec::new(),
             blocks: Vec::new(),
+            trees: Vec::new(),
             held: None,
         }
+    }
+
+    pub(super) fn add_trees(&mut self, key: &TileKey, trees: &Arc<Stands>) {
+        let k = (key.x, key.y);
+        if let Err(i) = self.trees.binary_search_by(|(at, _)| at.cmp(&k)) {
+            self.trees
+                .insert(i, (k, Shared::new(trees.id(), trees.clone())));
+        }
+    }
+
+    pub(super) fn trees(&self, x: i32, y: i32) -> Option<&Stands> {
+        let i = self
+            .trees
+            .binary_search_by(|(at, _)| at.cmp(&(x, y)))
+            .ok()?;
+        self.trees[i].1.grid.as_deref()
     }
 
     pub(super) fn add_blocks(&mut self, key: &TileKey, blocks: &Arc<Blocks>) {
@@ -211,7 +238,7 @@ impl Relief {
         }
     }
 
-    /// Leave out the buildings and grids sent before.
+    /// Leave out the buildings, grids and trees sent before.
     pub fn strip_sent(&mut self, sent: &mut SentBlocks, grids: &mut SentGrids) {
         let mut budget = FRAME_POINTS;
         for (_, s) in &mut self.blocks {
@@ -223,9 +250,12 @@ impl Relief {
         for (_, far) in &mut self.far_grids {
             SentGrids::strip(&mut grids.far, &mut far.grid);
         }
+        for (_, s) in &mut self.trees {
+            SentGrids::strip(&mut grids.trees, s);
+        }
     }
 
-    /// Fill in the buildings and grids left out from those kept.
+    /// Fill in the buildings, grids and trees left out from those kept.
     pub fn fill_kept(&mut self, kept: &mut KeptBlocks, grids: &mut KeptGrids) {
         for (_, s) in &mut self.blocks {
             kept.fill(s);
@@ -235,6 +265,9 @@ impl Relief {
         }
         for (_, far) in &mut self.far_grids {
             KeptGrids::fill(&mut grids.far, &mut far.grid);
+        }
+        for (_, s) in &mut self.trees {
+            KeptGrids::fill(&mut grids.trees, s);
         }
     }
 

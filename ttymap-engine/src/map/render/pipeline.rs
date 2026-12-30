@@ -1576,7 +1576,7 @@ mod tests {
             assert_eq!(lens.world().roof(away), None, "not loaded");
             let wall = lens
                 .world()
-                .wall(street, 100.0, 90.0, 1000.0, 30.0)
+                .wall(street, 100.0, 90.0, 1000.0, 30.0, true)
                 .flatten()
                 .expect("in the way");
             assert!((50.0..200.0).contains(&wall.distance), "{wall:?}");
@@ -1585,7 +1585,7 @@ mod tests {
                 "faces west: {wall:?}"
             );
             assert_eq!(
-                lens.world().wall(street, 300.0, 90.0, 1000.0, 30.0),
+                lens.world().wall(street, 300.0, 90.0, 1000.0, 30.0, true),
                 Some(None),
                 "over it"
             );

@@ -473,6 +473,22 @@ describe("buildings", function()
         assert(switches <= 1, "switched " .. switches .. " times")
     end)
 
+    it("in a wood the chase camera keeps its distance", function()
+        local p = parked()
+        no_wall()
+        ticks(300)
+        local far = from_pose(p)
+        tower_at(p, -10, 0, 3, 3000)
+        local meets = view.wall
+        view.wall = function(self, lon, lat, alt, heading, dist, opts)
+            if opts and opts.trees == false then return false end
+            return meets(self, lon, lat, alt, heading, dist, opts)
+        end
+        view.roof = function() return false end
+        ticks(300)
+        near(from_pose(p), far, 1e-6)
+    end)
+
     it("in the cockpit by a wall the look keys and the camera steps still work", function()
         local p = parked()
         tower_at(p, -22, 0, 20, 5000)

@@ -808,7 +808,7 @@ fn ray_segment(s: V, u: V, a: V, b: V) -> Option<f64> {
     (t >= 0.0 && (0.0..=1.0).contains(&k)).then_some(t)
 }
 
-fn ray_circle(s: V, u: V, c: V, r: f64) -> Option<f64> {
+pub(super) fn ray_circle(s: V, u: V, c: V, r: f64) -> Option<f64> {
     let m = sub(s, c);
     let b = dot(m, u);
     let k = dot(m, m) - r * r;

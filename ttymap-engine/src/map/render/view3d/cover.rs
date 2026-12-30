@@ -1,6 +1,8 @@
 //! Land cover under the 3D view's terrain: parks and woods of the near
 //! tiles, and the water of the far ground.
 
+use std::sync::Arc;
+
 use super::scene::{Ground, Scene};
 use super::stands::Stands;
 use crate::map::render::renderer::Renderer;
@@ -33,7 +35,7 @@ pub(super) struct Cover {
     /// FINE² classes of 2 bits for each cell an edge crosses.
     fine: Vec<u8>,
     /// The trees in its woods.
-    pub(super) trees: Stands,
+    pub(super) trees: Arc<Stands>,
 }
 
 impl Cover {
@@ -50,7 +52,7 @@ impl Cover {
             })
             .collect();
         let mut c = Self::near(&shapes);
-        c.trees = Stands::new(key, scene, &c);
+        c.trees = Arc::new(Stands::new(key, scene, &c));
         c
     }
 
@@ -138,7 +140,7 @@ impl Cover {
         Cover {
             cells,
             fine,
-            trees: Stands::default(),
+            trees: Arc::default(),
         }
     }
 
@@ -146,7 +148,7 @@ impl Cover {
         Cover {
             cells: cells.into_iter().map(u16::from).collect(),
             fine: Vec::new(),
-            trees: Stands::default(),
+            trees: Arc::default(),
         }
     }
 

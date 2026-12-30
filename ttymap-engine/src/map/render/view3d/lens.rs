@@ -1181,6 +1181,30 @@ mod tests {
     }
 
     #[test]
+    fn trees_cross_once_and_are_filled_in_after() {
+        use super::super::stands::{Clear, Stands};
+
+        let key = TileKey::new(14, 14549, 6451);
+        let trees = Arc::new(Stands::of(&key, |p| p[0] < 0.5, &Clear::default()));
+        let (mut sent, mut kept) = (SentBlocks::default(), KeptBlocks::default());
+        let (mut sent_grids, mut kept_grids) = (SentGrids::default(), KeptGrids::default());
+        let mut sizes = Vec::new();
+        for _ in 0..2 {
+            let mut relief = flat();
+            relief.add_trees(&key, &trees);
+            relief.strip_sent(&mut sent, &mut sent_grids);
+            let wire = postcard::to_stdvec(&relief).unwrap();
+            sizes.push(wire.len());
+            let mut relief: Relief = postcard::from_bytes(&wire).unwrap();
+            relief.fill_kept(&mut kept, &mut kept_grids);
+            let got = relief.trees(key.x, key.y).unwrap();
+            let count = |s: &Stands| s.within([0.5, 0.5], 1.0).count();
+            assert_eq!(count(got), count(&trees));
+        }
+        assert!(sizes[1] + 4000 < sizes[0], "{sizes:?}");
+    }
+
+    #[test]
     fn ground_wraps_the_antimeridian() {
         let center = LonLat {
             lon: 179.9999,

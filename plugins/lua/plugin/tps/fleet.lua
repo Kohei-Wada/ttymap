@@ -3,9 +3,9 @@
 -- `aircraft` reads them all and the user's, `aircraft_add` and
 -- `aircraft_remove` add and remove one, `stick` moves the stick of one:
 -- held for some seconds, or an autopilot holding a heading, height or
--- speed until told otherwise, and `wall` looks for buildings along any
--- heading. Nothing here steers them clear of buildings or of each other;
--- they stop at walls and roofs as the user's aircraft does. With none
+-- speed until told otherwise, and `wall` looks for buildings and trees along
+-- any heading. Nothing here steers them clear of those or of each other;
+-- they stop at walls, roofs and trees as the user's aircraft does. With none
 -- added and no request waiting, it does not tick.
 
 local plane = require("plugin.tps.plane")
@@ -35,7 +35,7 @@ local function ask(fn, reply)
     wake()
 end
 
--- The first building higher than `alt` along `heading`: { m, top }, false
+-- The first building or tree higher than `alt` along `heading`: { m, top }, false
 -- when the way is clear as far as buildings are loaded, "unknown" where
 -- none are loaded.
 local function wall_at(lon, lat, alt, heading, distance)
@@ -309,8 +309,9 @@ function M.setup(find, cur)
         {
             doc = "Every aircraft, the user's first with id user while the user flies: lon, lat, alt and over_ground "
                 .. "(m), heading, pitch, bank (deg), speed (m/s). The added ones also have label, hits (times it met "
-                .. "the ground's floor or a building, which stop it), touching (against a building now), hold (what "
-                .. "its autopilot holds), wall (the first building higher than it within 2 km straight ahead: m "
+                .. "the ground's floor, or as building a building or a tree, which stop it), touching (against one "
+                .. "now), hold (what its autopilot holds), wall (the first building or tree higher than it within "
+                .. "2 km straight ahead: m "
                 .. 'along and top in m above sea; false: clear as far as buildings are loaded; "unknown": none '
                 .. "loaded there) and ahead (the highest ground or roof at 250, 500, 1000, 2000 m ahead). "
                 .. "With none, aircraft is [].",
@@ -327,7 +328,7 @@ function M.setup(find, cur)
     ttymap.ctl.handle(
         "wall",
         {
-            doc = "Along each heading (deg, one or a list), the first building higher than the aircraft with this "
+            doc = "Along each heading (deg, one or a list), the first building or tree higher than the aircraft with this "
                 .. "id within distance m (default 2000): m along and top in m above sea; m false when the way is "
                 .. 'clear as far as buildings are loaded, "unknown" where none are loaded.',
             params = { id = "string", headings = "any", distance = "number?" },

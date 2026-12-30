@@ -5,14 +5,10 @@ use super::Painter;
 use super::camera::Camera;
 use super::look::{Colors, SHADES};
 use super::record::{self, Out};
-use super::stands::{TALL, WIDE, unit};
+use super::stands::{FAR_M, NEAR_M, TALL, WIDE, drawn, tall, unit};
 use super::terrain::{Curve, TileGround};
 use crate::theme::Color;
 
-/// Every tree stands within `NEAR_M` metres of the eye; past it fewer
-/// and fewer, none past `FAR_M`, so one appears only that far out.
-const NEAR_M: f32 = 150.0;
-const FAR_M: f32 = 400.0;
 /// Sides of a cone, and the dots across under which they are not told
 /// apart.
 const SIDES: usize = 6;
@@ -21,13 +17,6 @@ const SMALL: f32 = 12.0;
 const DENS: (f32, f32) = (8.0, 2.0);
 /// As the buildings' walls take the light, from the west-southwest.
 const SUN: (f32, f32) = (-0.82, -0.57);
-
-/// Whether a tree `d` metres from the eye stands, `u` (0 to 1) drawn
-/// for it once: all within `NEAR_M`, none past `FAR_M`. One that stands
-/// stands nearer too, so as the eye comes closer trees only join, far out.
-fn stands(d: f32, u: f32) -> bool {
-    d < NEAR_M + (FAR_M - NEAR_M) * (1.0 - u)
-}
 
 /// The inverse depths across the screen of the plane through three
 /// projected points, or `None` for one seen edge on.
@@ -84,7 +73,7 @@ impl<O: Out> Painter<O> {
         let sun = cam.turn(SUN.0, SUN.1);
         let eye = [0.0, back, cam.eye_z()];
         let sight = Sight::new(cam);
-        let mut drawn = 0;
+        let mut count = 0;
         for (i, t) in bands.ground.iter().enumerate() {
             if i % self.part.1 != self.part.0 {
                 continue;
@@ -105,25 +94,24 @@ impl<O: Out> Painter<O> {
             for (p, h) in lattice.within(c, FAR_M / t.place.scale) {
                 let [x, y] = t.place.ground(cam, p);
                 // Ruled out before the ground's height is looked up.
-                if !stands((x - eye[0]).hypot(y - eye[1]), unit(h >> 32)) || !sight.may_see(x, y) {
+                if !drawn((x - eye[0]).hypot(y - eye[1]), h) || !sight.may_see(x, y) {
                     continue;
                 }
                 let z = ground.z_at(t.place, p, [x, y]);
                 let d = (x - eye[0]).hypot(y - eye[1]).hypot(z - eye[2]);
-                if !stands(d, unit(h >> 32)) {
+                if !drawn(d, h) {
                     continue;
                 }
-                let tall = TALL.0 + (TALL.1 - TALL.0) * unit(h >> 48);
                 let fade = ((d - NEAR_M) / (FAR_M - NEAR_M)).clamp(0.0, 1.0);
                 let dens = (DENS.0 + (DENS.1 - DENS.0) * fade).round() as u8;
                 let shade = ((unit(h >> 16) * SHADES as f32) as usize).min(SHADES - 1);
                 let sides = [colors.trees[0][shade], colors.trees[1][shade]];
-                if self.tree(cam, [x, y, z], tall, eye, sun, sides, dens) {
-                    drawn += 1;
+                if self.tree(cam, [x, y, z], tall(h), eye, sun, sides, dens) {
+                    count += 1;
                 }
             }
         }
-        log::debug!("trees: {drawn}");
+        log::debug!("trees: {count}");
     }
 
     /// A cone `tall` metres high standing at `at` on the turned ground,
@@ -221,23 +209,5 @@ impl<O: Out> Painter<O> {
         tri.clear();
         tri.extend(k3.iter().map(|&(x, y, _)| (x, y)));
         self.rec.fill(&self.rings[..1], Some(plane), color, dens, 0);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tree_joins_only_far_out_and_stays_as_the_eye_comes_closer() {
-        for k in 0..1000 {
-            let u = k as f32 / 1000.0;
-            let first = (0..2000)
-                .map(|m| FAR_M + 100.0 - m as f32)
-                .find(|&d| stands(d, u))
-                .expect("stands near the eye");
-            assert!(first >= NEAR_M - 1.0, "{u}: appears at {first} m");
-            assert!((0..first as i32).all(|d| stands(d as f32, u)), "{u}");
-        }
     }
 }

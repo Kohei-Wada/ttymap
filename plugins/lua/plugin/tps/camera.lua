@@ -76,14 +76,15 @@ end
 
 -- Metres of the `run` wanted back along `bearing` from `lon, lat` at `alt`
 -- that an eye can stand clear of the buildings, ROOM m short of a wall. A
--- deck is none: `stand` puts the eye over or under it.
+-- deck is none: `stand` puts the eye over or under it. Nor is a tree: in a
+-- wood the eye would jump in and out.
 local ROOM, DECK_CLEAR = 2, 0.5
 local function room(lon, lat, alt, bearing, run, rise)
     local gone = 0
     for _ = 1, 8 do
         local slon, slat = move(lon, lat, bearing, gone)
         local line = alt + rise * gone / run
-        local d, top = ttymap.world.wall(slon, slat, line, bearing, run - gone, { width = 2 * ROOM })
+        local d, top = ttymap.world.wall(slon, slat, line, bearing, run - gone, { width = 2 * ROOM, trees = false })
         if not d then return run end
         gone = gone + d
         local dlon, dlat = move(lon, lat, bearing, gone)

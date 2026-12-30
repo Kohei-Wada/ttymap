@@ -282,7 +282,7 @@ function Frame:roof(lon, lat) end
 ---@param alt number metres above sea
 ---@param heading number degrees
 ---@param distance number metres
----@param opts? { width?: number }
+---@param opts? { width?: number, trees?: boolean } trees: false leaves the trees out
 ---@return number|false|nil metres
 ---@return number? top
 ---@return number? facing
@@ -536,7 +536,7 @@ function ttymap.world.waterway(lon, lat) end
 ---@param alt number metres above sea
 ---@param heading number degrees
 ---@param distance number metres
----@param opts? { width?: number }
+---@param opts? { width?: number, trees?: boolean } trees: false leaves the trees out
 ---@return number|false|nil metres
 ---@return number? top
 ---@return number? facing

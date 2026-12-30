@@ -1624,6 +1624,7 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
     fn near(&mut self, near: Vec<(TileKey, Placement)>, mut terrain: Option<&mut GridSource<'_>>) {
         let mut drawn = Vec::new();
         let mut bare = Vec::new();
+        let [east, north] = self.cam.unturn([0.0, -self.cam.dist * self.cam.cos_p]);
         for (key, place) in near {
             let g = (terrain.as_mut()).and_then(|source| self.store.grid(&key, source));
             if let Some(g) = &g {
@@ -1640,6 +1641,12 @@ impl<T: FnMut(&TileKey, &mut dyn FnMut(&DecodedTile))> Gather<'_, '_, T> {
                     (None, Some((_, c))) => Some(c.clone()),
                     (None, None) => None,
                 };
+                if let Some(c) = &cover
+                    && place.near(east, north, stands::FAR_M)
+                    && c.trees.any()
+                {
+                    self.relief.add_trees(&key, &c.trees);
+                }
                 self.bands.ground.push(NearGround {
                     place,
                     grid: g.clone(),

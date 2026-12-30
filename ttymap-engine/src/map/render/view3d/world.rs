@@ -1,10 +1,12 @@
 //! What the latest frame loaded of the world: the terrain, buildings,
-//! bridge decks and place names, asked about without its camera.
+//! bridge decks and place names, asked about without its camera, and the
+//! trees it drew.
 
 use std::sync::{Arc, OnceLock};
 
-use super::blocks::Hit;
+use super::blocks::{Hit, ray_circle};
 use super::relief::Relief;
+use super::stands::{self, CROWN_M, FAR_M, TALL, WIDE};
 use super::tunnel::{Bores, ROOF};
 use crate::geo::{self, LonLat};
 use crate::map::render::frame::MapFrame;
@@ -18,6 +20,10 @@ const DECK_REACH: f64 = 40.0;
 /// mitred, stands 20 m off its line.
 const STREAM_REACH: f64 = 25.0;
 
+/// A path that turns into a tree by less than this, the sine of the
+/// angle, runs along it.
+const GRAZE: f64 = 1e-3;
+
 /// The band of water a waterway line is drawn as at a point: metres
 /// across, the metres above sea of its surface there, and the bearing in
 /// degrees its line runs.
@@ -28,8 +34,8 @@ pub struct Waterway {
     pub bearing: f64,
 }
 
-/// The first building in the way of a path: metres along it, its roof
-/// in metres above sea, and the bearing in degrees its wall faces.
+/// The first building or tree in the way of a path: metres along it, its
+/// top in metres above sea, and the bearing in degrees its wall faces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Wall {
     pub distance: f64,
@@ -47,6 +53,9 @@ pub struct World {
     /// Zooms of the far grids, finest first.
     pub(super) far_zooms: Vec<u32>,
     places: Vec<SharedPlaces>,
+    /// Where the frame's eye stood, on the tiles at its zoom, and its
+    /// metres above sea: the trees drawn are those about it.
+    eye: Option<([f64; 2], f32)>,
     /// Its road tunnels, joined across tiles once asked about.
     bores: OnceLock<Bores>,
 }
@@ -58,8 +67,16 @@ impl World {
             Some((view, relief)) => {
                 let screen = (relief.width, relief.height, relief.aspect);
                 let rise = relief.rise as f32;
-                let (_, at, _) = super::camera::frame(frame.center, frame.zoom, view, screen, rise);
-                Self::ground(at.z, relief)
+                let (mut cam, at, _) =
+                    super::camera::frame(frame.center, frame.zoom, view, screen, rise);
+                cam.raise(relief.lift);
+                let [east, north] = cam.unturn([0.0, -cam.dist * cam.cos_p]);
+                let (x, y) = at.tile(east, north);
+                let eye = ([x, y], relief.pivot + cam.eye_z());
+                World {
+                    eye: Some(eye),
+                    ..Self::ground(at.z, relief)
+                }
             }
             None => Self::default(),
         };
@@ -82,6 +99,7 @@ impl World {
             relief: Some(relief),
             far_zooms,
             places: Vec::new(),
+            eye: None,
             bores: OnceLock::new(),
         }
     }
@@ -126,10 +144,12 @@ impl World {
     }
 
     /// The first building whose roof stands above `alt` (metres above
-    /// sea), or deck whose slab reaches it, that a disc `width` metres across meets going `distance`
+    /// sea), or deck whose slab reaches it, or with `trees` tree the frame
+    /// drew, that a disc `width` metres across meets going `distance`
     /// metres along `heading` (degrees) from `ll`: `Some(None)` when the
     /// path is clear as far as buildings are in, `None` where the frame
     /// has none at its start.
+    #[allow(clippy::too_many_arguments)]
     pub fn wall(
         &self,
         ll: LonLat,
@@ -137,6 +157,7 @@ impl World {
         heading: f64,
         distance: f64,
         width: f64,
+        trees: bool,
     ) -> Option<Option<Wall>> {
         let (relief, t, size) = self.tile(ll)?;
         relief.blocks((t.x.floor() as i32).rem_euclid(size), t.y.floor() as i32)?;
@@ -173,6 +194,10 @@ impl World {
                 }
             }
         }
+        if trees {
+            let limit = best.map_or(len, |b| b.t);
+            best = self.tree([t.x, t.y], u, limit, r, alt, m).or(best);
+        }
         Some(best.map(|b| {
             Wall {
                 distance: b.t * m,
@@ -183,6 +208,93 @@ impl World {
                     .rem_euclid(360.0),
             }
         }))
+    }
+
+    /// The first tree the frame drew that a disc of radius `r` meets at
+    /// `alt` going less than `len` from `s` along the unit `u` (tiles at
+    /// the frame's zoom, `m` metres each). One it starts in counts only on
+    /// the way further in, so nothing is held in a tree.
+    fn tree(&self, s: [f64; 2], u: [f64; 2], len: f64, r: f64, alt: f32, m: f64) -> Option<Hit> {
+        let relief = self.relief.as_deref()?;
+        let ([ex, ey], eye_alt) = self.eye?;
+        let size = geo::tile_grid_size(self.z);
+        let around = f64::from(size);
+        let eye = [ex + around * ((s[0] - ex) / around).round(), ey];
+        let reach = r + f64::from(TALL.1 * WIDE) / m;
+        // Only the stretch where trees are drawn about the eye.
+        let w = [eye[0] - s[0], eye[1] - s[1]];
+        let (ahead, off) = (w[0] * u[0] + w[1] * u[1], w[0] * u[1] - w[1] * u[0]);
+        let far = f64::from(FAR_M) / m + reach;
+        let half = (far * far - off * off).max(0.0).sqrt();
+        let (from, to) = ((ahead - half).max(0.0), (ahead + half).min(len));
+        if from >= to {
+            return None;
+        }
+        let at = |t: f64| [s[0] + u[0] * t, s[1] + u[1] * t];
+        let (a, b) = (at(from), at(to));
+        let tiles =
+            |a: f64, b: f64| (a.min(b) - reach).floor() as i32..=(a.max(b) + reach).floor() as i32;
+        // The nearest, and of those it stands in the one it heads into most.
+        let mut best: Option<(Hit, f64)> = None;
+        for ty in tiles(a[1], b[1]).filter(|ty| (0..size).contains(ty)) {
+            for tx in tiles(a[0], b[0]) {
+                let x = tx.rem_euclid(size);
+                let Some(stands) = relief.trees(x, ty) else {
+                    continue;
+                };
+                let corner = [f64::from(tx), f64::from(ty)];
+                let start = [a[0] - corner[0], a[1] - corner[1]];
+                let footing = |p: [f64; 2]| {
+                    relief.footing(
+                        x,
+                        ty,
+                        [(p[0] - corner[0]) as f32, (p[1] - corner[1]) as f32],
+                    )
+                };
+                stands.along(start, u, to - from, reach, |p, h| {
+                    let c = [corner[0] + f64::from(p[0]), corner[1] + f64::from(p[1])];
+                    let foot = relief.footing(x, ty, p);
+                    let (tall, up) = (stands::tall(h), alt - foot);
+                    if up >= tall {
+                        return;
+                    }
+                    let over = (c[0] - eye[0]).hypot(c[1] - eye[1]) * m;
+                    if !stands::drawn((over as f32).hypot(foot - eye_alt), h) {
+                        return;
+                    }
+                    // On a slope what is low over its own ground is low too.
+                    let along = (c[0] - s[0]) * u[0] + (c[1] - s[1]) * u[1];
+                    let low = up < CROWN_M || alt - footing(at(along.clamp(0.0, len))) < CROWN_M;
+                    let r = r + f64::from(stands::girth(tall, up, low)) / m;
+                    let off = [s[0] - c[0], s[1] - c[1]];
+                    let d = off[0].hypot(off[1]);
+                    let t = if d > r {
+                        ray_circle(s, u, c, r)
+                    } else {
+                        Some(0.0)
+                    };
+                    let Some(t) = t.filter(|&t| t < len) else {
+                        return;
+                    };
+                    let q = at(t);
+                    let n = [q[0] - c[0], q[1] - c[1]];
+                    let l = n[0].hypot(n[1]);
+                    if l == 0.0 {
+                        return;
+                    }
+                    let normal = [n[0] / l, n[1] / l];
+                    let into = normal[0] * u[0] + normal[1] * u[1];
+                    if into > -GRAZE {
+                        return;
+                    }
+                    if best.is_none_or(|(b, i)| t < b.t || t == b.t && into < i) {
+                        let top = foot + tall;
+                        best = Some((Hit { t, top, normal }, into));
+                    }
+                });
+            }
+        }
+        best.map(|(hit, _)| hit)
     }
 
     /// Metres above sea of the top of the highest deck drawn over `ll`
@@ -383,7 +495,7 @@ mod tests {
         assert_eq!(floor(0.49, 0.5, 100.5), None, "out of its mouth");
 
         let wall = |heading: f64| {
-            let w = world.wall(ll(0.75, 0.5), 106.0, heading, 50.0, 2.0);
+            let w = world.wall(ll(0.75, 0.5), 106.0, heading, 50.0, 2.0, true);
             w.unwrap().map(|w| (w.distance, w.facing))
         };
         assert_eq!(wall(90.0), None, "along it");
@@ -394,6 +506,202 @@ mod tests {
             "{d} {facing}"
         );
     }
+    /// The tile and zoom of the wood below, and its flat ground's height.
+    const WOOD: (u32, i32, i32, f32) = (14, 14549, 6451, 100.0);
+
+    /// The trees of a wood over the whole tile, as `(tile units, tall)`.
+    fn wood() -> Vec<([f32; 2], f32)> {
+        standing(|_| true)
+            .within([0.5, 0.5], 0.1)
+            .map(|(p, h)| (p, stands::tall(h)))
+            .collect()
+    }
+
+    fn standing(keep: impl Fn([f32; 2]) -> bool) -> stands::Stands {
+        stands::Stands::of(
+            &TileKey::new(WOOD.0, WOOD.1, WOOD.2),
+            keep,
+            &stands::Clear::default(),
+        )
+    }
+
+    /// A world of the trees `keep` picks from the wood, drawn from an eye
+    /// 50 m over the tile's middle, on ground rising `slope` a metre east.
+    fn trees_of(slope: f32, keep: impl Fn([f32; 2]) -> bool) -> World {
+        let key = TileKey::new(WOOD.0, WOOD.1, WOOD.2);
+        let mut relief = Relief::new(100, 100, 1.0, WOOD.3);
+        relief.add_blocks(&key, &Arc::new(Blocks::default()));
+        relief.add_trees(&key, &Arc::new(standing(keep)));
+        let m = metres();
+        relief.add(
+            &key,
+            &Arc::new(Grid::from_fn(move |p| {
+                WOOD.3 + 2000.0 * slope.abs() + slope * (p[0] - 0.5) * m as f32
+            })),
+        );
+        World {
+            eye: Some((
+                [f64::from(WOOD.1) + 0.5, f64::from(WOOD.2) + 0.5],
+                WOOD.3 + 2000.0 * slope.abs() + 50.0,
+            )),
+            ..World::ground(WOOD.0, Arc::new(relief))
+        }
+    }
+
+    fn metres() -> f64 {
+        geo::tile_meters(spot([0.5, 0.5], 0.0, 0.0).lat, WOOD.0)
+    }
+
+    /// The point `east`, `north` metres from `p` on the wood's tile.
+    fn spot(p: [f32; 2], east: f64, north: f64) -> LonLat {
+        let y = f64::from(WOOD.2) + f64::from(p[1]);
+        let m = geo::tile_meters(geo::tile2ll(0.0, y, WOOD.0).lat, WOOD.0);
+        geo::tile2ll(
+            f64::from(WOOD.1) + f64::from(p[0]) + east / m,
+            y - north / m,
+            WOOD.0,
+        )
+    }
+
+    /// Its trees nearest the tile's middle that are over 15 m tall.
+    fn a_tree() -> ([f32; 2], f32) {
+        let off = |p: [f32; 2]| (p[0] - 0.5).hypot(p[1] - 0.5);
+        (wood().into_iter())
+            .filter(|t| t.1 > 15.0)
+            .min_by(|a, b| off(a.0).total_cmp(&off(b.0)))
+            .unwrap()
+    }
+
+    #[test]
+    fn low_down_a_tree_stops_things_by_its_trunk() {
+        let (p, tall) = a_tree();
+        let world = trees_of(0.0, |q| q == p);
+        let meet = |north: f64, up: f32| {
+            let from = spot(p, -20.0, north);
+            world
+                .wall(from, WOOD.3 + up, 90.0, 40.0, 2.0, true)
+                .unwrap()
+        };
+        let w = meet(0.0, 1.0).expect("into the trunk");
+        assert!((w.distance - 18.7).abs() < 0.02, "{w:?}");
+        assert!((w.top - WOOD.3 - tall).abs() < 0.01, "{w:?}");
+        assert!((w.facing - 270.0).abs() < 0.1, "{w:?}");
+        assert_eq!(meet(1.4, 1.0), None, "beside the trunk, under the cone");
+        let from = spot(p, -20.0, 0.0);
+        let without = world.wall(from, WOOD.3 + 1.0, 90.0, 40.0, 2.0, false);
+        assert_eq!(without, Some(None), "asked without the trees");
+    }
+
+    #[test]
+    fn a_car_passes_between_two_trunks() {
+        let near =
+            |a: [f32; 2], b: [f32; 2]| f64::from((a[0] - b[0]).hypot(a[1] - b[1])) * metres();
+        let all = wood();
+        let (a, b) = (all.iter())
+            .flat_map(|a| all.iter().map(move |b| (a.0, b.0)))
+            .find(|&(a, b)| (4.0..4.5).contains(&near(a, b)))
+            .unwrap();
+        let world = trees_of(0.0, |q| q == a || q == b);
+        let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let across = f64::from(b[0] - a[0])
+            .atan2(-f64::from(b[1] - a[1]))
+            .to_degrees()
+            + 90.0;
+        let (e, n) = (across.to_radians().sin(), across.to_radians().cos());
+        let meet = |up: f32| {
+            let from = spot(mid, -15.0 * e, -15.0 * n);
+            world
+                .wall(from, WOOD.3 + up, across, 30.0, 2.4, true)
+                .unwrap()
+        };
+        assert_eq!(meet(1.0), None, "between the trunks");
+        assert!(meet(CROWN_M + 0.1).is_some(), "their cones meet");
+    }
+
+    #[test]
+    fn higher_up_its_cone_does_and_nothing_over_its_top() {
+        let (p, tall) = a_tree();
+        let world = trees_of(0.0, |q| q == p);
+        let meet = |up: f32| {
+            let from = spot(p, -20.0, 0.0);
+            let w = world.wall(from, WOOD.3 + up, 90.0, 40.0, 2.0, true);
+            w.unwrap().map(|w| w.distance)
+        };
+        for up in [6.0, 10.0, 14.0] {
+            let want = 20.0 - 1.0 - f64::from((tall - up) * WIDE);
+            assert!(
+                (meet(up).unwrap() - want).abs() < 0.02,
+                "{up}: {:?}",
+                meet(up)
+            );
+        }
+        assert_eq!(meet(tall + 0.1), None);
+    }
+
+    #[test]
+    fn what_starts_in_a_tree_gets_out_of_it_but_no_further_in() {
+        let (p, _) = a_tree();
+        let world = trees_of(0.0, |q| q == p);
+        for up in [1.0, 8.0] {
+            let meet = |heading: f64| {
+                let from = spot(p, -0.5, 0.0);
+                world
+                    .wall(from, WOOD.3 + up, heading, 10.0, 2.0, true)
+                    .unwrap()
+            };
+            for out in [180.0, 200.0, 270.0, 340.0, 360.0] {
+                assert_eq!(meet(out), None, "{up} m up, out at {out}");
+            }
+            assert_eq!(meet(90.0).map(|w| w.distance), Some(0.0));
+            let middle = world.wall(spot(p, 0.0, 0.0), WOOD.3 + up, 90.0, 10.0, 2.0, true);
+            assert_eq!(middle, Some(None), "from its very middle");
+        }
+    }
+
+    #[test]
+    fn down_a_steep_slope_what_is_low_over_its_ground_meets_trunks() {
+        let (p, _) = a_tree();
+        let world = trees_of(0.7, |q| q == p);
+        let from = spot(p, 9.0, 1.5);
+        let alt = world.elevation(from).unwrap() + 1.0;
+        assert!(alt - world.elevation(spot(p, 0.0, 0.0)).unwrap() > CROWN_M);
+        assert_eq!(world.wall(from, alt, 270.0, 4.0, 2.0, true), Some(None));
+        assert!(
+            world
+                .wall(from, alt + 5.0, 270.0, 9.0, 2.0, true)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_tree_too_far_from_the_eye_to_be_drawn_stops_nothing() {
+        let far = 1.05 * f64::from(FAR_M) / metres();
+        let at = |p: [f32; 2]| f64::from(p[0] - 0.5).hypot(f64::from(p[1] - 0.5));
+        let world = trees_of(0.0, |p| at(p) > far);
+        let meet = |x: f32| {
+            world.wall(
+                spot([x, 0.5], 0.0, 0.0),
+                WOOD.3 + 1.0,
+                90.0,
+                300.0,
+                30.0,
+                true,
+            )
+        };
+        assert_eq!(meet(0.5 + far as f32), Some(None));
+        let all = trees_of(0.0, |_| true);
+        let near = all.wall(
+            spot([0.5, 0.5], 0.0, 0.0),
+            WOOD.3 + 1.0,
+            90.0,
+            300.0,
+            30.0,
+            true,
+        );
+        assert!(near.unwrap().is_some());
+    }
+
     #[test]
     fn a_waterway_answers_its_width_surface_and_bearing_with_no_step_between_tiles() {
         use super::super::stream::Stream;
