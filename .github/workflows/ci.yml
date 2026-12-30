@@ -115,7 +115,7 @@ jobs:
 
   # Loads the organization's plugins at the commits pinned in
   # .github/org-plugins.txt, fails on an error they raise, and runs
-  # the tests that check them from here.
+  # the tests that check them from here and their own specs.
   org-plugins:
     runs-on: ubuntu-latest
     steps:
@@ -139,6 +139,24 @@ jobs:
           cargo test -p ttymap-lua --lib -- --ignored
         env:
           TTYMAP_ORG_PLUGINS: ${{ runner.temp }}/org-plugins
+      - name: Run their specs with this build
+        run: |
+          cargo build -p ttymap-app
+          failed=
+          for dir in "$RUNNER_TEMP"/org-plugins/*; do
+            name=${dir##*/}
+            echo "== $name"
+            specs=("$dir"/test/*_spec.lua)
+            if [ ! -e "${specs[0]}" ]; then
+              echo "no specs"
+              continue
+            fi
+            target/debug/ttymap test "$dir" || failed="$failed $name"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::specs failed in:$failed. What to do: .github/org-plugins.txt"
+            exit 1
+          fi
 
   # Supply-chain checks. Linux-only — output is platform-independent,
   # so the matrix in `check` doesn't apply here.

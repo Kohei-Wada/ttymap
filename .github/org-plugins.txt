@@ -1,6 +1,7 @@
 # The plugins of the ttymap organization that CI's org-plugins job loads
 # with this build, one per line: repository and full commit. The job
-# fails when one of them raises an error.
+# fails when one of them raises an error or a spec in its `test/` fails.
+# To run a plugin's specs here: `cargo run -- test <its checkout>`.
 #
 # A pin moves in the change that needs it: when a ttymap change
 # breaks a plugin, push the plugin's fix to its repository first (a branch
@@ -10,11 +11,16 @@
 # plugin that does not work with this build at any pushed commit is
 # commented out with the reason.
 #
+# The plugin's own CI runs its specs on the latest ttymap release, so the
+# fix has to pass there and here: where the two differ, the plugin looks
+# for what is new before it uses it. A failing spec is never skipped; if
+# the plugin is right, the ttymap change is what needs the fix.
+#
 # A plugin that ttymap loads by default is fetched at the commit in
 # runtime/lua/ttymap/pack/defaults.lua, and its line here must name the
 # same one (pack_tests.rs checks): release its fix as a tag first, then
 # move both to that tag's commit.
-ttymap/ttymap-hello 80e07a4a1a5bc6201808ffabc60a37202146406b
+ttymap/ttymap-hello fbb308d7a11437639f1d637dd5b27dbd92ded40a
 ttymap/ttymap-aircraft 99cca5367a4889efacbf72272f86b84ca5493e8e
 ttymap/ttymap-geo-quiz 5d4893631a88a930a6be85e30fef3c523868c0b9
 ttymap/ttymap-geohash 8c695cfaf682405271d5d61ec9019bcd76afe63c
