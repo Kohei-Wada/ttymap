@@ -28,6 +28,7 @@ const LAYERS: [&[&str]; 6] = [
         "labels",
         "marks",
         "sky",
+        "falling",
         "weather",
         "look",
     ],

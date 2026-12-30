@@ -85,7 +85,8 @@ impl HostMap {
 
 /// What `set_weather` takes: each amount a number from 0 up.
 fn read_weather(spec: &Table) -> mlua::Result<ttymap_engine::config::Weather> {
-    check_opts(Some(spec), "set_weather", &["cloud", "visibility"])?;
+    let known = ["cloud", "visibility", "rain", "snow", "thunder"];
+    check_opts(Some(spec), "set_weather", &known)?;
     let amount = |name: &str, most: f64| match spec.get::<Option<f64>>(name)? {
         Some(v) if !(0.0..=most).contains(&v) => Err(mlua::Error::runtime(format!(
             "set_weather: {name} must be a number from 0{}",
@@ -97,9 +98,20 @@ fn read_weather(spec: &Table) -> mlua::Result<ttymap_engine::config::Weather> {
         ))),
         v => Ok(v.map(|v| v as f32)),
     };
+    let thunder = match spec.get::<mlua::Value>("thunder")? {
+        mlua::Value::Nil => false,
+        mlua::Value::Boolean(b) => b,
+        _ => {
+            let e = "set_weather: thunder must be true or false";
+            return Err(mlua::Error::runtime(e));
+        }
+    };
     Ok(ttymap_engine::config::Weather {
         cloud: amount("cloud", 1.0)?.unwrap_or(0.0),
         visibility: amount("visibility", f64::MAX)?,
+        rain: amount("rain", f64::MAX)?.unwrap_or(0.0),
+        snow: amount("snow", f64::MAX)?.unwrap_or(0.0),
+        thunder: f32::from(u8::from(thunder)),
     })
 }
 
@@ -294,8 +306,8 @@ impl HostMap {
             Ok(())
         });
 
-        // `ttymap.map.set_weather{ cloud=, visibility= }` — the weather the
-        // 3D view's sky shows, until the handle's `:remove()` or another
+        // `ttymap.map.set_weather{ cloud=, visibility=, rain=, snow=,
+        // thunder= }` — the weather the 3D view shows, until the handle's `:remove()` or another
         // `set_weather`.
         methods.add_method("set_weather", |_, this, spec: Table| {
             let weather = read_weather(&spec)?;

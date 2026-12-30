@@ -414,6 +414,9 @@ mod tests {
             let w = Weather {
                 cloud: 0.7,
                 visibility,
+                rain: 2.5,
+                snow: 0.5,
+                thunder: 1.0,
             };
             roundtrip(&EngineCommand::SetWeather(w), |d| match d {
                 EngineCommand::SetWeather(got) => assert_eq!(got, w),

@@ -58,7 +58,8 @@ All keys are actions you can rebind ([Keys](usage.md#keys)).
 - **Sky**: colored by the sun at the map's center and the time of day,
   with the stars out at night and in space
   ([Sky](configuration.md#sky)).
-- **Weather**, when a plugin sets one: a gray sky, clouds and fog
+- **Weather**, when a plugin sets one: a gray sky, clouds, fog,
+  rain, snow and lightning
   ([Weather](plugin-marks.md#weather)).
 - **Day and night** from over 30 km up: the ground's night side
   darkens by the sun at each place, all the way from 100 km. On the

@@ -1,8 +1,9 @@
 //! The weather over the 3D view, laid on its packed cells strip by strip:
-//! a gray sky, clouds, and the air's murk by depth. The colors it starts
+//! a gray sky, clouds, the air's murk by depth, and what falls. The colors it starts
 //! from are the sky's own. See docs/3d-renderer.md.
 
 use super::camera::Camera;
+use super::falling::{Falling, Fell, hash};
 use super::layers::Dots;
 use crate::config::Weather;
 use crate::map::render::frame::MapCell;
@@ -26,6 +27,14 @@ const LINES: f32 = 0.85;
 /// Least light the fog of the dark style has, so that a night's does not
 /// take the map with it.
 const FOG_GLOW: Color = Color::Rgb([0x37, 0x3d, 0x46]);
+
+/// Drops at 1 mm of rain an hour, flakes at 1 mm of water in snow, and
+/// the most of either: more with the root of it, as the eye judges.
+const DROPS: f32 = 10_000.0;
+const FLAKES: f32 = 28_000.0;
+const DROPS_MOST: f32 = 45_000.0;
+/// How far snow pales the map's own dots, for the flakes to stand out.
+const PALE: f32 = 0.4;
 
 fn smooth((a, b): (f32, f32), x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -80,6 +89,14 @@ pub(super) struct Look {
     /// How fast the air takes the ground by the metre, and the most it takes.
     murk: f32,
     most: f32,
+    /// How dark a rainy sky is.
+    dim: f32,
+    /// How far the map's own dots pale under snow.
+    pale: f32,
+    /// Drops and flakes about the eye, and whether lightning strikes.
+    rain: f32,
+    snow: f32,
+    thunder: bool,
 }
 
 impl Look {
@@ -88,7 +105,10 @@ impl Look {
         let under = under(high);
         let cloud = w.cloud.clamp(0.0, 1.0) * under;
         let fog = w.visibility.map_or(0.0, |v| 1.0 - smooth(MURK, v)) * under;
-        if cloud <= 0.0 && fog <= 0.0 {
+        let many = |mm: f32, at_one: f32| (at_one * mm.max(0.0).sqrt() * under).min(DROPS_MOST);
+        let (rain, snow) = (many(w.rain, DROPS), many(w.snow, FLAKES));
+        let thunder = w.thunder * under;
+        if cloud <= 0.0 && fog <= 0.0 && rain < 1.0 && snow < 1.0 && thunder <= 0.0 {
             return None;
         }
         // From high up fog is a layer under the eye, not all the way to
@@ -101,6 +121,13 @@ impl Look {
             fog,
             murk: cloud / OVERCAST_M + fog / seen,
             most: (MOST.0 * cloud).max(MOST.1 * fog),
+            dim: (0.12 * w.rain.max(0.0).sqrt() * under)
+                .min(0.35)
+                .max(0.5 * thunder),
+            pale: PALE * (snow / FLAKES).min(1.0),
+            rain,
+            snow,
+            thunder: thunder >= 0.5,
         })
     }
 
@@ -122,7 +149,7 @@ impl Look {
             } else {
                 [237, 240, 237, 234]
             }
-            .map(Color::Indexed);
+            .map(|k| Color::Indexed(k - (self.dim * 4.0).round() as u8));
         }
         out
     }
@@ -132,7 +159,9 @@ impl Look {
         let to = |c: Color| {
             let g = mix(gray(c), mean, self.flat);
             let g = if light { g } else { mix(g, lit(g), self.fog) };
-            mix(c, g, self.gray)
+            // Dark text over a bright sky needs its light.
+            let dim = if light { self.dim * 0.5 } else { self.dim };
+            mix(mix(c, g, self.gray), Color::Rgb([0; 3]), dim)
         };
         SkyColors {
             high: to(c.high),
@@ -190,7 +219,7 @@ fn gray(c: Color) -> Color {
     Color::Rgb([s * (1.0 - tint), s, s * (1.0 + tint)].map(|c| c.round().min(255.0) as u8))
 }
 
-/// The weather of one frame in 24-bit colors, laid on the cells by [`lay`].
+/// The weather of one frame, laid on the cells by [`lay`].
 pub(super) struct Air<'a> {
     cam: &'a Camera,
     look: Look,
@@ -199,16 +228,85 @@ pub(super) struct Air<'a> {
     /// Inverse depth across the screen of ground at the pivot's height.
     level: [f32; 3],
     light: bool,
+    truecolor: bool,
+    /// What falls by cell of the canvas, in shares.
+    pub(super) fell: Vec<Vec<Fell>>,
 }
 
 impl<'a> Air<'a> {
-    pub(super) fn new(cam: &'a Camera, look: Look, far: Color, palette: &ColorPalette) -> Self {
+    pub(super) fn new(
+        cam: &'a Camera,
+        look: Look,
+        far: Color,
+        palette: &ColorPalette,
+        truecolor: bool,
+    ) -> Self {
         Air {
             cam,
             look,
             far,
             level: cam.level(0.0).unwrap_or_default(),
             light: light(palette),
+            truecolor,
+            fell: Vec::new(),
+        }
+    }
+
+    /// What falls about the eye `at`, flying at `speed`, at `time`.
+    pub(super) fn falling(&self, at: [f64; 3], speed: [f32; 3], time: f64) -> Falling {
+        Falling {
+            rain: self.look.rain as usize,
+            snow: self.look.snow as usize,
+            thunder: self.look.thunder,
+            at,
+            speed,
+            time,
+        }
+    }
+
+    /// Lay what fell in it on `cell`, `open` where it shows only sky.
+    fn wet(&self, cell: &mut MapCell, fell: Fell, open: bool) {
+        let braille = |bits: u8| char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' ');
+        let dots = ('\u{2800}'..='\u{28ff}').contains(&cell.ch);
+        if !(open || dots || cell.ch == ' ') {
+            return;
+        }
+        let on = if cell.ch == '▀' && self.truecolor {
+            mix(cell.fg, cell.bg, 0.5)
+        } else {
+            cell.bg
+        };
+        let pick = |[dark, bright]: [([u8; 3], u8); 2]| {
+            let (rgb, xterm) = if self.light { bright } else { dark };
+            if self.truecolor {
+                Color::Rgb(rgb)
+            } else {
+                Color::Indexed(xterm)
+            }
+        };
+        let far = |c: Color| {
+            if self.truecolor {
+                mix(on, c, 0.25 + 0.65 * fell.glow)
+            } else {
+                c
+            }
+        };
+        if fell.bolt != 0 && open {
+            let fg = pick([([0xff, 0xf6, 0xc8], 230), ([0x5a, 0x3c, 0xc8], 62)]);
+            (cell.ch, cell.fg, cell.bg) = (braille(fell.bolt), fg, on);
+        } else if fell.snow != 0 {
+            let c = pick([([0xff, 0xff, 0xff], 255), ([0x2c, 0x50, 0x8c], 61)]);
+            (cell.ch, cell.fg, cell.bg) = (braille(fell.snow), far(c), on);
+        } else if fell.rain != 0 {
+            let c = far(pick([([0x7a, 0xae, 0xe8], 75), ([0x37, 0x66, 0xb2], 26)]));
+            if dots && cell.ch != '\u{2800}' && !open {
+                cell.ch = char::from_u32(cell.ch as u32 | u32::from(fell.rain)).unwrap_or(' ');
+                if self.truecolor {
+                    cell.fg = mix(cell.fg, c, 0.5);
+                }
+            } else {
+                (cell.ch, cell.fg, cell.bg) = (braille(fell.rain), c, on);
+            }
         }
     }
 
@@ -257,13 +355,6 @@ impl<'a> Air<'a> {
         let [e, no] = self.cam.unturn([r / n, a / n]);
         [e, no, u / n]
     }
-}
-
-fn hash(n: u32) -> u32 {
-    let mut x = n.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995;
-    x = (x ^ (x >> 15)).wrapping_mul(0x85EB_CA6B);
-    x = (x ^ (x >> 13)).wrapping_mul(0xC2B2_AE35);
-    x ^ (x >> 16)
 }
 
 /// Smooth noise from 0 to 1, its hills one apart.
@@ -333,7 +424,7 @@ pub(super) fn lay(cells: &mut [MapCell], dots: &Dots<'_>, air: &Air<'_>) {
             continue;
         }
         let (x, y) = (col as f32 * 2.0 + 1.0, (dots.row0 + row * 4) as f32);
-        if open < 8 {
+        if open < 8 && air.truecolor {
             if near <= 0.0 {
                 let [a, b, c] = air.level;
                 near = a * x + b * (y + 2.0) + c;
@@ -344,9 +435,13 @@ pub(super) fn lay(cells: &mut [MapCell], dots: &Dots<'_>, air: &Air<'_>) {
             }
             if open == 0 {
                 cell.bg = mix(cell.bg, air.far, t);
+                cell.fg = match cell.fg {
+                    Color::NONE => cell.fg,
+                    fg => mix(fg, cell.bg, air.look.pale),
+                };
             }
         }
-        if open > 0 && air.look.cover > 0.0 {
+        if open > 0 && air.look.cover > 0.0 && air.truecolor {
             let (bg, hidden) = air.clouds(cell.bg, x, y + 3.0);
             cell.bg = bg;
             if cell.ch == '▀' {
@@ -354,6 +449,15 @@ pub(super) fn lay(cells: &mut [MapCell], dots: &Dots<'_>, air: &Air<'_>) {
             } else if open == 8 && cell.fg != Color::NONE {
                 cell.fg = mix(cell.fg, bg, hidden);
             }
+        }
+        if !air.fell.is_empty() {
+            let i = (dots.row0 / 4 + row) * cols + col;
+            let fell = air.fell.iter().filter_map(|f| f.get(i));
+            air.wet(
+                cell,
+                fell.fold(Fell::default(), |a, b| a.and(*b)),
+                open == 8,
+            );
         }
     }
 }
@@ -365,6 +469,9 @@ mod tests {
     const FOG: Weather = Weather {
         cloud: 1.0,
         visibility: Some(500.0),
+        rain: 0.0,
+        snow: 0.0,
+        thunder: 0.0,
     };
 
     #[test]

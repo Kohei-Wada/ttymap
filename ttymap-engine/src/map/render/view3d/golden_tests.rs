@@ -1582,10 +1582,24 @@ fn under(weather: Weather, when: Sky, truecolor: bool) -> View3dRenderer {
 const OVERCAST: Weather = Weather {
     cloud: 1.0,
     visibility: None,
+    rain: 0.0,
+    snow: 0.0,
+    thunder: 0.0,
 };
 const FOGGY: Weather = Weather {
-    cloud: 1.0,
     visibility: Some(600.0),
+    ..OVERCAST
+};
+
+const RAINY: Weather = Weather {
+    visibility: Some(9_000.0),
+    rain: 2.5,
+    ..OVERCAST
+};
+const SNOWY: Weather = Weather {
+    visibility: Some(6_000.0),
+    snow: 1.0,
+    ..OVERCAST
 };
 
 /// The hills at `zoom` in `theme`, drawn by `r`.
@@ -1605,14 +1619,21 @@ fn hills(r: &mut View3dRenderer, theme: ThemeId) -> MapFrame {
 #[test]
 fn weather_over_the_hills_in_both_styles() {
     let noon = Sky::Look(SkyTime::Noon);
-    for (name, weather) in [("overcast", OVERCAST), ("fog", FOGGY)] {
+    for (name, weather) in [
+        ("overcast", OVERCAST),
+        ("fog", FOGGY),
+        ("rain", RAINY),
+        ("snow", SNOWY),
+    ] {
         for (style, theme) in [("dark", ThemeId::Dark), ("bright", ThemeId::Bright)] {
             let got = hills(&mut under(weather, noon, true), theme).to_ansi();
             compare(&format!("weather-{name}-{style}"), &got);
         }
     }
-    let got = hills(&mut under(OVERCAST, noon, false), ThemeId::Dark).to_ansi();
-    compare("weather-overcast-256", &got);
+    for (name, weather) in [("overcast", OVERCAST), ("rain", RAINY)] {
+        let got = hills(&mut under(weather, noon, false), ThemeId::Dark).to_ansi();
+        compare(&format!("weather-{name}-256"), &got);
+    }
 }
 
 #[test]
@@ -1635,7 +1656,7 @@ fn without_a_sky_there_is_no_weather_and_taken_back_it_leaves_no_trace() {
 }
 
 #[test]
-fn a_frame_moves_only_while_its_weather_eases() {
+fn a_frame_moves_only_while_its_weather_eases_or_falls() {
     let mut r = under(Weather::default(), Sky::Clock, true);
     assert!(!hills(&mut r, ThemeId::Dark).moving);
     r.set_weather(FOGGY);
@@ -1645,6 +1666,9 @@ fn a_frame_moves_only_while_its_weather_eases() {
     let mut r = under(Weather::default(), Sky::Off, true);
     r.set_weather(FOGGY);
     assert!(!hills(&mut r, ThemeId::Dark).moving, "nothing to show");
+    let falls = |w, when| hills(&mut under(w, when, true), ThemeId::Dark).moving;
+    assert!(falls(RAINY, Sky::Clock) && falls(SNOWY, Sky::Clock));
+    assert!(!falls(OVERCAST, Sky::Clock) && !falls(RAINY, Sky::Off));
 }
 
 #[test]
@@ -1652,7 +1676,7 @@ fn the_weather_is_the_same_on_one_thread_and_on_four() {
     let draw = |threads| {
         let mut r = View3dRenderer::with_threads(threads);
         r.sky = under(FOGGY, Sky::Look(SkyTime::Noon), true).sky;
-        r.set_weather(OVERCAST);
+        r.set_weather(RAINY);
         r.weather.at(-60.0);
         hills(&mut r, ThemeId::Dark).to_ansi()
     };
