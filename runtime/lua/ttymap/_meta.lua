@@ -463,6 +463,10 @@ function ttymap.map.set_sky(sky) end
 --- The 3D view's sky now, in the form `set_sky` takes.
 ---@return boolean|string
 function ttymap.map.sky() end
+--- The weather the 3D view shows, until the handle's `:remove()` or another `set_weather`.
+---@param weather { cloud?: number, visibility?: number } `cloud` 0 to 1, `visibility` in metres, clear air without it.
+---@return ttymap.Handle
+function ttymap.map.set_weather(weather) end
 
 ---@class ttymap.process
 ttymap.process = {}

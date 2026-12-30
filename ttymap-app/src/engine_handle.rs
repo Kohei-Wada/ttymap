@@ -332,6 +332,10 @@ impl EngineHandle {
         self.send(EngineCommand::SetSky(sky));
     }
 
+    pub fn set_weather(&self, weather: ttymap_engine::config::Weather) {
+        self.send(EngineCommand::SetWeather(weather));
+    }
+
     pub fn set_layer_visible(&mut self, layer: &str, visible: bool) {
         if visible {
             self.hidden_layers.remove(layer);

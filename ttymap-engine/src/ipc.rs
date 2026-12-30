@@ -87,6 +87,9 @@ pub enum EngineCommand {
     /// The time the 3D view's sky is drawn for. Caller is responsible
     /// for the follow-up [`EngineCommand::Draw`].
     SetSky(crate::config::Sky),
+    /// The weather the 3D view's sky shows, eased to from the one before.
+    /// Caller is responsible for the follow-up [`EngineCommand::Draw`].
+    SetWeather(crate::config::Weather),
     /// Show / hide one MVT source layer. Caller is responsible for
     /// the follow-up [`EngineCommand::Draw`]. Unknown layer names
     /// are accepted silently so the API stays forward-compatible
@@ -402,6 +405,21 @@ mod tests {
                 _ => panic!("expected SetSky"),
             },
         );
+    }
+
+    #[test]
+    fn command_set_weather_round_trips() {
+        use crate::config::Weather;
+        for visibility in [None, Some(900.0)] {
+            let w = Weather {
+                cloud: 0.7,
+                visibility,
+            };
+            roundtrip(&EngineCommand::SetWeather(w), |d| match d {
+                EngineCommand::SetWeather(got) => assert_eq!(got, w),
+                _ => panic!("expected SetWeather"),
+            });
+        }
     }
 
     #[test]

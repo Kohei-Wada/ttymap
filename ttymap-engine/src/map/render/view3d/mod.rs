@@ -41,6 +41,7 @@ mod terrain;
 mod trees;
 mod tunnel;
 mod walls;
+mod weather;
 mod world;
 pub use self::world::{Wall, Waterway, World};
 
@@ -68,6 +69,7 @@ use super::frame::{MapCell, MapFrame};
 use super::objects::Objects;
 use super::overlay::{Overlays, UserPolyline};
 use super::renderer::Renderer;
+use crate::config::{Sky, Weather};
 use crate::geo;
 use crate::map::Alt;
 use crate::map::camera::SINK_DISTANCES;
@@ -341,6 +343,7 @@ struct Frame<'a> {
     /// `None` on flat ground.
     shading: Option<&'a Shading>,
     sky: Option<&'a sky::Paint>,
+    weather: Option<&'a weather::Air<'a>>,
     /// Canvas row of the horizon, under which nothing is sky.
     horizon: f32,
     /// Where flat ground curving away under a high eye ends in each
@@ -380,6 +383,7 @@ impl Still {
             palette,
             shading,
             sky: _,
+            weather: _,
             horizon,
             rim,
             disk,
@@ -400,6 +404,16 @@ impl Still {
 }
 
 impl Frame<'_> {
+    /// What the map in `l` packs into, under the frame's weather.
+    fn cells(&self, l: &Layers) -> Vec<MapCell> {
+        let dots = l.dots();
+        let mut cells = pack::cells(&dots, self.colors.bg, self.colors.face, self.sky);
+        if let Some(air) = self.weather {
+            weather::lay(&mut cells, &dots, air);
+        }
+        cells
+    }
+
     /// The fog past the near tiles, if any far terrain is drawn.
     fn fog(&self) -> Option<Fog> {
         self.shading.and_then(|s| s.haze).map(|(_, fog, _)| fog)
@@ -606,6 +620,7 @@ pub struct View3dRenderer {
     /// The road tunnels of the last eye's frame, and what they were made of.
     bores: Option<(BoresKey, Arc<tunnel::Bores>)>,
     pub(crate) sky: SkyLook,
+    weather: weather::Eased,
     /// Longest a frame builds from tiles, or none to build all it needs.
     pub(crate) budget: Option<std::time::Duration>,
     /// The world's time a plugin set, the sky's in place of the frame's.
@@ -685,6 +700,7 @@ impl View3dRenderer {
             bore: None,
             bores: None,
             sky: SkyLook::OFF,
+            weather: weather::Eased::default(),
             budget: None,
             clock: None,
             held: HashMap::new(),
@@ -699,6 +715,11 @@ impl View3dRenderer {
             laid: Vec::new(),
             kept_up: KeptUp::default(),
         }
+    }
+
+    /// Ease to `weather` from the next frame on.
+    pub(crate) fn set_weather(&mut self, weather: Weather) {
+        self.weather.set(weather);
     }
 
     /// Drop the extracted scenes, which carry theme colors and leave out
@@ -826,23 +847,33 @@ impl View3dRenderer {
         let world = self.clock.unwrap_or(time);
         let (width, height) = (renderer.width(), renderer.height());
         let z = at.z;
-        let palette = &renderer.styler().palette().in_3d(self.sky.truecolor);
+        let truecolor = self.sky.truecolor;
+        let mut palette = renderer.styler().palette().in_3d(truecolor);
+        let eye = eye_height(&cam, bands.pivot);
+        let (weather, easing) = self.weather.at(time);
+        let skies = self.sky.when != Sky::Off;
+        let look = weather::Look::new(&weather, eye).filter(|_| skies);
+        let moving = easing && skies && weather::under(eye) > 0.0;
+        let over = look.map_or(palette, |w| w.palette(&palette, truecolor));
+        let air = look
+            .filter(|_| truecolor)
+            .and_then(|w| Some((w, sky::air(&self.sky, &over, vp.center, world)?)));
+        if let Some((w, far)) = air {
+            palette.sky = mix(palette.sky, far, w.gray);
+        }
+        let (palette, over) = (&palette, &over);
         let colors = Colors::new(palette);
         // The ground ends `reach` away, under the eye's level by its
         // height over that far and by the earth curving away.
-        let dip = fog::dip(
-            eye_height(&cam, bands.pivot),
-            cam.reach(bands.pivot),
-            cam.earth(),
-        );
-        let eye = f64::from(eye_height(&cam, bands.pivot));
+        let dip = fog::dip(eye, cam.reach(bands.pivot), cam.earth());
+        let eye = f64::from(eye);
         let paint =
-            sky::Paint::new(&self.sky, palette, &cam, dip, eye, vp.center, world).or_else(|| {
+            sky::Paint::new(&self.sky, over, &cam, dip, eye, vp.center, world).or_else(|| {
                 let sky = &self.sky;
                 bands
                     .globe
                     .as_ref()
-                    .and_then(|_| sky::Paint::zenith(sky, palette, &cam, eye, vp.center, world))
+                    .and_then(|_| sky::Paint::zenith(sky, over, &cam, eye, vp.center, world))
             });
         let mut paint = paint;
         if let Some(p) = paint.as_mut() {
@@ -850,7 +881,7 @@ impl View3dRenderer {
                 Some(g) => g.rot(),
                 None => globe::Globe::new(&cam, &at, bands.pivot).rot(),
             };
-            p.stars(&self.sky, palette, &cam, turn, dip, eye, vp.center, world);
+            p.stars(&self.sky, over, &cam, turn, dip, eye, vp.center, world);
         }
         #[cfg(test)]
         {
@@ -872,6 +903,7 @@ impl View3dRenderer {
         let disk = bands.globe.as_ref().map_or_else(Vec::new, |g| g.disk(&cam));
         let rim = if disk.is_empty() { rim } else { Vec::new() };
         let shading = shading(&mut cam, &bands, palette);
+        let air = air.map(|(w, far)| weather::Air::new(&cam, w, far, palette));
         let frame = Frame {
             cam: &cam,
             bands: &bands,
@@ -880,12 +912,12 @@ impl View3dRenderer {
             palette,
             shading: shading.as_ref(),
             sky: paint.as_ref(),
+            weather: air.as_ref(),
             horizon,
             rim,
             disk,
         };
         let heights = z == geo::MAX_TILE_ZOOM;
-        let truecolor = self.sky.truecolor;
         let mut shades: Vec<(Color, [Color; marks::SHADES])> = Vec::new();
         for m in objects
             .models()
@@ -930,7 +962,6 @@ impl View3dRenderer {
         let inside = self.bore.is_some();
         // Built once a strip has a bore to show, by the first that does.
         let seen = OnceLock::new();
-        let truecolor = self.sky.truecolor;
         let seen = || {
             seen.get_or_init(|| {
                 let bores = bores.as_deref().expect("a bore to show");
@@ -1081,7 +1112,7 @@ impl View3dRenderer {
                 &labels,
                 &at,
                 &mut cells,
-                (colors.bg, colors.face),
+                air.is_none().then_some((colors.bg, colors.face)),
                 &models,
                 &mut self.held,
                 time,
@@ -1111,6 +1142,7 @@ impl View3dRenderer {
             missing: 0,
             render_ms: 0.0,
             inset: None,
+            moving,
         }
     }
 
@@ -1176,7 +1208,7 @@ impl View3dRenderer {
         grow_shapes(&mut layers);
         for s in &mut self.strips {
             (over.lines)(&mut s.layers);
-            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
+            s.cells = f.cells(&s.layers);
             cells.extend_from_slice(&s.cells);
         }
         cells
@@ -1243,7 +1275,7 @@ impl View3dRenderer {
         (over.models)(d.l);
         grow_shapes(&mut [&mut *d.l]);
         (over.lines)(d.l);
-        let cells = pack::cells(&d.l.dots(), colors.bg, colors.face, f.sky);
+        let cells = f.cells(d.l);
         let (p, d) = p.to(());
         self.painters[0] = p.to(d.later).0;
         cells
@@ -1290,7 +1322,7 @@ impl View3dRenderer {
         let mut tops = Vec::new();
         let finish = |s: &mut Strip| {
             (over.lines)(&mut s.layers);
-            s.cells = pack::cells(&s.layers.dots(), f.colors.bg, f.colors.face, f.sky);
+            s.cells = f.cells(&s.layers);
         };
         if f.shading.is_some() {
             share(pool, &mut self.strips, |s| {

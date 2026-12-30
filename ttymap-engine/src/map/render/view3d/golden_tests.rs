@@ -8,7 +8,7 @@ use super::look::Colors;
 use super::roads::way_end;
 use super::scene::Way;
 use super::{FrameRequest, SkyLook, View3dRenderer};
-use crate::config::{Sky, SkyTime};
+use crate::config::{Sky, SkyTime, Weather};
 use crate::geo::LonLat;
 use crate::map::render::frame::{MapCell, MapFrame};
 use crate::map::render::objects::{Model, Object, ObjectOp, Objects, Pose};
@@ -1562,6 +1562,101 @@ fn sky_over_the_city_by_day_in_256_colors_without_blocks() {
         false,
         look,
     );
+}
+
+/// A renderer whose sky shows `weather`, long since eased in, at
+/// `when` in 24-bit colors or not.
+fn under(weather: Weather, when: Sky, truecolor: bool) -> View3dRenderer {
+    let mut r = View3dRenderer::new();
+    r.sky = SkyLook {
+        when,
+        blocks: true,
+        truecolor,
+        stars: true,
+    };
+    r.set_weather(weather);
+    r.weather.at(-60.0);
+    r
+}
+
+const OVERCAST: Weather = Weather {
+    cloud: 1.0,
+    visibility: None,
+};
+const FOGGY: Weather = Weather {
+    cloud: 1.0,
+    visibility: Some(600.0),
+};
+
+/// The hills at `zoom` in `theme`, drawn by `r`.
+fn hills(r: &mut View3dRenderer, theme: ThemeId) -> MapFrame {
+    Shot {
+        fixture: &BARE,
+        zoom: 13.0,
+        view: look(0.0, 12.0),
+        styler: Styler::new(theme, Schema::OpenMapTiles),
+        ground: Some(&highlands(&BARE)),
+        others: Some(&countryside),
+        ..Shot::default()
+    }
+    .take_by(r)
+}
+
+#[test]
+fn weather_over_the_hills_in_both_styles() {
+    let noon = Sky::Look(SkyTime::Noon);
+    for (name, weather) in [("overcast", OVERCAST), ("fog", FOGGY)] {
+        for (style, theme) in [("dark", ThemeId::Dark), ("bright", ThemeId::Bright)] {
+            let got = hills(&mut under(weather, noon, true), theme).to_ansi();
+            compare(&format!("weather-{name}-{style}"), &got);
+        }
+    }
+    let got = hills(&mut under(OVERCAST, noon, false), ThemeId::Dark).to_ansi();
+    compare("weather-overcast-256", &got);
+}
+
+#[test]
+fn without_a_sky_there_is_no_weather_and_taken_back_it_leaves_no_trace() {
+    let noon = Sky::Look(SkyTime::Noon);
+    let clear = |when| hills(&mut under(Weather::default(), when, true), ThemeId::Dark);
+    let off = hills(&mut under(FOGGY, Sky::Off, true), ThemeId::Dark);
+    assert_eq!(off.to_ansi(), clear(Sky::Off).to_ansi());
+    let mut r = under(FOGGY, noon, true);
+    assert_ne!(
+        hills(&mut r, ThemeId::Dark).to_ansi(),
+        clear(noon).to_ansi()
+    );
+    r.set_weather(Weather::default());
+    r.weather.at(-60.0);
+    assert_eq!(
+        hills(&mut r, ThemeId::Dark).to_ansi(),
+        clear(noon).to_ansi()
+    );
+}
+
+#[test]
+fn a_frame_moves_only_while_its_weather_eases() {
+    let mut r = under(Weather::default(), Sky::Clock, true);
+    assert!(!hills(&mut r, ThemeId::Dark).moving);
+    r.set_weather(FOGGY);
+    assert!(hills(&mut r, ThemeId::Dark).moving);
+    r.weather.at(10.0);
+    assert!(!hills(&mut r, ThemeId::Dark).moving);
+    let mut r = under(Weather::default(), Sky::Off, true);
+    r.set_weather(FOGGY);
+    assert!(!hills(&mut r, ThemeId::Dark).moving, "nothing to show");
+}
+
+#[test]
+fn the_weather_is_the_same_on_one_thread_and_on_four() {
+    let draw = |threads| {
+        let mut r = View3dRenderer::with_threads(threads);
+        r.sky = under(FOGGY, Sky::Look(SkyTime::Noon), true).sky;
+        r.set_weather(OVERCAST);
+        r.weather.at(-60.0);
+        hills(&mut r, ThemeId::Dark).to_ansi()
+    };
+    assert_eq!(draw(1), draw(4));
 }
 
 #[test]

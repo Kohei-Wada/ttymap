@@ -324,6 +324,13 @@ impl Dots<'_> {
         (self.dens[i] > BAYER[r % 4][x % 2]).then_some(self.face[i])
     }
 
+    /// Inverse depth of what dot `i` shows, 0 where none is known: on
+    /// flat ground and in the haze.
+    #[inline]
+    pub(super) fn depth(&self, i: usize) -> f32 {
+        self.near[i].max(self.ground[i])
+    }
+
     /// Whether dot `i`, on strip row `r`, shows the sky: nothing drawn
     /// there, no building in front and no ground behind.
     #[inline]

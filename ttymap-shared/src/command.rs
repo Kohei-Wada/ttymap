@@ -92,6 +92,9 @@ pub enum UserCommand {
     /// The time the 3D view's sky is drawn for, for the session.
     /// Plugin-driven — `ttymap.map.set_sky(value)`.
     SetSky(ttymap_engine::config::Sky),
+    /// The weather the 3D view's sky shows, until its handle goes.
+    /// Plugin-driven — `ttymap.map.set_weather{ … }`.
+    SetWeather(ttymap_engine::config::Weather),
     /// Show / hide every feature whose MVT `source_layer` matches
     /// `layer` on the render thread. Geometry skipped at the
     /// outermost per-tile loop, so hidden layers cost nothing per
