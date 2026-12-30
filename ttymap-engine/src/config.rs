@@ -94,7 +94,7 @@ impl Weather {
         let m = mix(murk(self.visibility), murk(to.visibility));
         Weather {
             cloud: mix(self.cloud, to.cloud),
-            visibility: (m > 0.0).then(|| 1.0 / m),
+            visibility: (m > 0.0).then_some(1.0 / m),
         }
     }
 }
