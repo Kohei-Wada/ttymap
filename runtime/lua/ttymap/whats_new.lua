@@ -6,6 +6,12 @@
 local M = {}
 
 M.lines = {
+    ["0.22.0"] = {
+        { "Solid trees", "Cars and aircraft stop at the trees they meet" },
+        { "Update ttymap-cars", "Run Update plugins, or a bus can get stuck in trees" },
+        { "Weather in the sky", "Clouds, rain, snow: ttymap-weather with sky = true" },
+        { "For plugin authors", "ttymap.map.set_weather sets the 3D view's weather" },
+    },
     ["0.21.0"] = {
         { "Boats on small rivers", "ttymap-boats goes up rivers, canals and streams" },
         { "Truer ground in 3D", "Heights from Mapterhorn, closer to the real ones" },
