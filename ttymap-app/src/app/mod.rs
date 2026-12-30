@@ -1356,6 +1356,7 @@ mod tests {
         let set = ttymap_engine::config::Weather {
             cloud: 0.5,
             visibility: Some(800.0),
+            ..Default::default()
         };
         app.apply_lua_ops();
         assert_eq!(sent(), [set]);

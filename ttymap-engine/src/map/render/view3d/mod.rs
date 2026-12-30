@@ -8,6 +8,7 @@ mod buildings;
 mod camera;
 mod cover;
 mod deck;
+mod falling;
 mod fog;
 pub(crate) use self::camera::tile_zoom;
 mod globe;
@@ -621,6 +622,7 @@ pub struct View3dRenderer {
     bores: Option<(BoresKey, Arc<tunnel::Bores>)>,
     pub(crate) sky: SkyLook,
     weather: weather::Eased,
+    flown: falling::Flown,
     /// Longest a frame builds from tiles, or none to build all it needs.
     pub(crate) budget: Option<std::time::Duration>,
     /// The world's time a plugin set, the sky's in place of the frame's.
@@ -701,6 +703,7 @@ impl View3dRenderer {
             bores: None,
             sky: SkyLook::OFF,
             weather: weather::Eased::default(),
+            flown: falling::Flown::default(),
             budget: None,
             clock: None,
             held: HashMap::new(),
@@ -853,14 +856,14 @@ impl View3dRenderer {
         let (weather, easing) = self.weather.at(time);
         let skies = self.sky.when != Sky::Off;
         let look = weather::Look::new(&weather, eye).filter(|_| skies);
-        let moving = easing && skies && weather::under(eye) > 0.0;
+        let mut moving = easing && skies && weather::under(eye) > 0.0;
         let over = look.map_or(palette, |w| w.palette(&palette, truecolor));
-        let air = look
-            .filter(|_| truecolor)
-            .and_then(|w| Some((w, sky::air(&self.sky, &over, vp.center, world)?)));
-        if let Some((w, far)) = air {
+        let air = look.and_then(|w| Some((w, sky::air(&self.sky, &over, vp.center, world)?)));
+        if let Some((w, far)) = air.filter(|_| truecolor) {
             palette.sky = mix(palette.sky, far, w.gray);
         }
+        let stands = falling::eye(&cam, vp.center, eye);
+        let speed = self.flown.to(stands, time);
         let (palette, over) = (&palette, &over);
         let colors = Colors::new(palette);
         // The ground ends `reach` away, under the eye's level by its
@@ -903,8 +906,8 @@ impl View3dRenderer {
         let disk = bands.globe.as_ref().map_or_else(Vec::new, |g| g.disk(&cam));
         let rim = if disk.is_empty() { rim } else { Vec::new() };
         let shading = shading(&mut cam, &bands, palette);
-        let air = air.map(|(w, far)| weather::Air::new(&cam, w, far, palette));
-        let frame = Frame {
+        let mut air = air.map(|(w, far)| weather::Air::new(&cam, w, far, palette, truecolor));
+        let mut frame = Frame {
             cam: &cam,
             bands: &bands,
             zoom,
@@ -912,7 +915,7 @@ impl View3dRenderer {
             palette,
             shading: shading.as_ref(),
             sky: paint.as_ref(),
-            weather: air.as_ref(),
+            weather: None,
             horizon,
             rim,
             disk,
@@ -960,6 +963,14 @@ impl View3dRenderer {
             .as_ref()
             .and_then(|b| b.eye_floor([c.x, c.y], eye, was));
         let inside = self.bore.is_some();
+        if let Some(air) = air.as_mut().filter(|_| !inside) {
+            let falling = air.falling(stands, speed, time);
+            if falling.any() {
+                moving = true;
+                air.fell = self.cast(&cam, &falling);
+            }
+        }
+        frame.weather = air.as_ref();
         // Built once a strip has a bore to show, by the first that does.
         let seen = OnceLock::new();
         let seen = || {
@@ -1112,7 +1123,7 @@ impl View3dRenderer {
                 &labels,
                 &at,
                 &mut cells,
-                air.is_none().then_some((colors.bg, colors.face)),
+                (air.is_none() || !truecolor).then_some((colors.bg, colors.face)),
                 &models,
                 &mut self.held,
                 time,
@@ -1193,6 +1204,22 @@ impl View3dRenderer {
             self.record(f, heights);
             self.paint(f, over, keep)
         }
+    }
+
+    /// What falls in the cells of `cam`'s canvas, each thread casting its
+    /// share of the drops.
+    fn cast(&mut self, cam: &Camera, falling: &falling::Falling) -> Vec<Vec<falling::Fell>> {
+        let n = self.threads.max(1);
+        let mut shares: Vec<_> = (0..n).map(|k| (k, Vec::new())).collect();
+        if n == 1 {
+            shares[0].1 = falling.cast(cam, (0, 1));
+        } else {
+            let pool = self.pool.get_or_insert_with(|| Pool::new(n - 1));
+            share(pool, &mut shares, |(k, fell)| {
+                *fell = falling.cast(cam, (*k, n))
+            });
+        }
+        shares.into_iter().map(|(_, fell)| fell).collect()
     }
 
     /// The map the strips keep with `over` drawing what moves over it;

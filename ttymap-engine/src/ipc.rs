@@ -29,7 +29,7 @@ use crate::theme::ThemeId;
 
 /// The version of [`EngineCommand`] and [`EngineEvent`]. Raise it with
 /// any change to either; an engine of another version refuses to start.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// Where an engine keeps tiles on disk and finds the saved areas.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -414,6 +414,9 @@ mod tests {
             let w = Weather {
                 cloud: 0.7,
                 visibility,
+                rain: 2.5,
+                snow: 0.5,
+                thunder: 1.0,
             };
             roundtrip(&EngineCommand::SetWeather(w), |d| match d {
                 EngineCommand::SetWeather(got) => assert_eq!(got, w),

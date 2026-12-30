@@ -209,6 +209,39 @@ fn size_needs_headless() {
 }
 
 #[test]
+fn a_restarted_engine_gets_the_weather_again() {
+    let tmp = home("weather");
+    let home = tmp.path();
+    let recording = home.join("r.jsonl");
+    let (child, socket) = start(
+        home,
+        &["--listen-lua", "--record", recording.to_str().unwrap()],
+    );
+    let lua = "weather = ttymap.map.set_weather{ rain = 2.5, thunder = true }";
+    ctl(home, &socket, &["lua", lua]);
+    ctl(home, &socket, &["send", r#"{"type":"RestartEngine"}"#]);
+    quit(home, &socket, child);
+
+    let commands: Vec<serde_json::Value> = fs::read_to_string(&recording)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["command"].take())
+        .collect();
+    let second = commands
+        .iter()
+        .rposition(|c| c.get("Init").is_some())
+        .unwrap();
+    let weathers = |of: &[serde_json::Value]| -> Vec<serde_json::Value> {
+        let set = of.iter().filter_map(|c| c.get("SetWeather"));
+        set.cloned().collect()
+    };
+    let (before, after) = (weathers(&commands[..second]), weathers(&commands[second..]));
+    assert_eq!(before.len(), 1, "set in the first engine");
+    assert_eq!(before[0]["rain"], 2.5);
+    assert_eq!(after, before);
+}
+
+#[test]
 fn a_headless_app_does_not_restart() {
     let tmp = home("restart");
     let home = tmp.path();

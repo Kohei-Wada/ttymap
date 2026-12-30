@@ -20,7 +20,7 @@ back the sky now in the same form, the option's until `set_sky` is called.
 handle; `handle:remove()` brings back the clear sky (idempotent).
 
 ```lua
-local weather = ttymap.map.set_weather{ cloud = 0.8, visibility = 9000 }
+local weather = ttymap.map.set_weather{ cloud = 1, rain = 2.5, visibility = 9000 }
 weather:remove()
 ```
 
@@ -28,6 +28,9 @@ weather:remove()
 |-------|---------|
 | `cloud` | share of the sky under clouds, 0 to 1; 0 when nil |
 | `visibility` | how far one sees, in metres: fog under about 1000, clear air from 20000 up or when nil |
+| `rain` | millimetres an hour: 1 is light, 10 heavy |
+| `snow` | the same, as the water in the snow |
+| `thunder` | `true` for lightning now and then |
 
 An unknown field or an amount out of its range is an error. The view
 turns from one weather to the next over a few seconds. There is one
@@ -37,6 +40,9 @@ first handle's `:remove()` then does nothing.
 It shows only in 3D, not with the [sky](configuration.md#sky) off, and
 fades out as the eye climbs from 6 to 12 km. Without 24-bit colors the
 sky turns gray but has no clouds, and the ground stays clear.
+
+While rain, snow or lightning shows, a still view is drawn 15 times a
+second.
 
 ## Marks
 
