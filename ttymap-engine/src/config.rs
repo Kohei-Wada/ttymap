@@ -79,6 +79,11 @@ pub struct Weather {
     pub cloud: f32,
     /// Metres seen through the air; `None` for clear air.
     pub visibility: Option<f32>,
+    /// Rain in millimetres an hour, and snow as the water in it.
+    pub rain: f32,
+    pub snow: f32,
+    /// Lightning from a half up; a share, so that its dark sky eases in.
+    pub thunder: f32,
 }
 
 impl Weather {
@@ -95,6 +100,9 @@ impl Weather {
         Weather {
             cloud: mix(self.cloud, to.cloud),
             visibility: (m > 0.0).then_some(1.0 / m),
+            rain: mix(self.rain, to.rain),
+            snow: mix(self.snow, to.snow),
+            thunder: mix(self.thunder, to.thunder),
         }
     }
 }

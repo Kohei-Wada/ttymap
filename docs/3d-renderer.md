@@ -126,9 +126,9 @@ The ground is split by depth so each piece is drawn once.
   precessed to the date, one matrix a frame. They fill only cells all
   sky after packing, so the ground, models and labels hide them.
 - Colors keep a motorway at 2.9:1 or more at the horizon in every look.
-- Weather (`view3d/weather.rs`) is laid on the packed cells, not kept
-  with the map. The app wakes for it only while a frame says it is
-  `moving`.
+- Weather (`view3d/weather.rs`, `falling.rs`) is laid on the packed
+  cells, so a still map in rain only repaints. The app wakes for it only
+  while a frame says it is `moving`.
 
 ## Walls up close
 
