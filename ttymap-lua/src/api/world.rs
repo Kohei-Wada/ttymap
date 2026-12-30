@@ -14,7 +14,7 @@ use ttymap_engine::geo::LonLat;
 use ttymap_engine::map::render::places::Recent;
 use ttymap_engine::map::render::view3d::World;
 
-/// `lon, lat, alt, heading, distance, {width}?`, as `wall` takes them.
+/// `lon, lat, alt, heading, distance, {width, trees}?`, as `wall` takes them.
 pub(crate) type WallArgs = (f64, f64, f64, f64, f64, Option<mlua::Table>);
 
 /// `metres, top, facing | false | nil`, as `wall` answers.
@@ -101,17 +101,20 @@ pub(crate) fn waterway(world: &World, lon: f64, lat: f64) -> mlua::Result<Waterw
     })
 }
 
-/// `wall(lon, lat, alt, heading, distance, {width}?) -> metres, top,
+/// `wall(lon, lat, alt, heading, distance, {width, trees}?) -> metres, top,
 /// facing | false | nil`.
 pub(crate) fn wall(
     world: &World,
     (lon, lat, alt, heading, distance, opts): WallArgs,
 ) -> mlua::Result<WallAnswer> {
     let at = args::point("wall", lon, lat)?;
-    check_opts(opts.as_ref(), "wall", &["width"])?;
-    let width = match &opts {
-        Some(o) => o.get::<Option<f64>>("width")?.unwrap_or(0.0),
-        None => 0.0,
+    check_opts(opts.as_ref(), "wall", &["width", "trees"])?;
+    let (width, trees) = match &opts {
+        Some(o) => (
+            o.get::<Option<f64>>("width")?.unwrap_or(0.0),
+            o.get::<Option<bool>>("trees")?.unwrap_or(true),
+        ),
+        None => (0.0, true),
     };
     if ![alt, heading, distance, width]
         .iter()
@@ -121,7 +124,8 @@ pub(crate) fn wall(
             "wall: alt, heading, distance and width must be finite",
         ));
     }
-    Ok(match world.wall(at, alt as f32, heading, distance, width) {
+    let met = world.wall(at, alt as f32, heading, distance, width, trees);
+    Ok(match met {
         Some(Some(w)) => (
             Value::Number(w.distance),
             Some(f64::from(w.top)),

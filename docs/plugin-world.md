@@ -1,6 +1,6 @@
 # Asking about the world
 
-`ttymap.world` answers from the ground, buildings, bridge decks, tunnels,
+`ttymap.world` answers from the ground, buildings, trees, bridge decks, tunnels,
 water, waterways and place names the latest frame loaded, at any time: in a tick, a key, a timer or a
 [control socket](plugin-host.md#the-control-socket) handler. Part of
 [Writing plugins](plugin-api.md).
@@ -55,16 +55,31 @@ above `alt` count.
 
 A deck counts where its slab reaches `alt` (see below). A building a
 deck runs through, a bridge's tower or anchorage, does not count on the
-deck, up to 5 m over it.
+deck, up to 5 m over it. [Trees](#trees) count too.
 
 It returns the metres along the path to where the
 disc first touches one (0 when it starts in it or on it), that
-building's roof in metres above sea, and the bearing its wall faces,
-outward; `false` when the path is clear as far as buildings are loaded,
+building's or tree's top in metres above sea, and the bearing its wall
+faces, outward; `false` when the path is clear as far as buildings are loaded,
 nil where none are loaded at its start.
 
 They answer synchronously, so they lag the latest camera by the frames
 in flight; they cost nothing until called.
+
+## Trees
+
+`wall` meets the trees the frame drew: those near its eye, thinning out
+from 150 m to 400 m from it, and none on ground without terrain. Up to
+5 m over the ground, a tree's own or that under the path, only its trunk
+counts, 0.6 m across, so a car or a walker passes between the trees of a
+wood. Higher up its cone counts as drawn, and over its top nothing.
+
+A tree the disc starts in counts only on the way further in: things get
+out of it any other way. With `trees = false`, `wall` leaves the trees
+out, as for a camera, which would jump about in a wood.
+
+`roof` knows no trees: what comes straight down on a treetop sinks into
+it, and leaves it outward, up or down.
 
 ## Bridge decks
 

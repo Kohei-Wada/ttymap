@@ -1038,7 +1038,7 @@ mod tests {
                 ),
                 (
                     r#"map:wall(139.7, 35.6, 0, 90, 100, { span = 3 })"#,
-                    r#"wall: unknown field "span" (width)"#,
+                    r#"wall: unknown field "span" (width, trees)"#,
                 ),
                 (
                     r#"map:wall(139.7, 35.6, 0, 0 / 0, 100)"#,

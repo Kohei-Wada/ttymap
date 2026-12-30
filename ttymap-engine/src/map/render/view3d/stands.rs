@@ -1,6 +1,10 @@
 //! Where trees stand in the near woods: one to a cell of a lattice fixed
 //! to the earth, so each stands in the same place from any tile.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use serde::{Deserialize, Serialize};
+
 use super::cover::{Cover, WOOD};
 use super::scene::{Line, Portal, Scene, Shape};
 use crate::geo;
@@ -14,19 +18,61 @@ const MIN_ZOOM: u32 = 13;
 /// Tallest and lowest tree, in metres, and the cone's radius by its height.
 pub(super) const TALL: (f32, f32) = (10.0, 20.0);
 pub(super) const WIDE: f32 = 0.25;
+/// Metres over the ground up to which a tree stops things by its trunk
+/// alone, as wide as `TRUNK_M` either side of its middle: they pass
+/// between the trees of a wood. Higher up its cone stops them.
+pub(super) const CROWN_M: f32 = 5.0;
+const TRUNK_M: f32 = 0.3;
+/// Every tree stands within `NEAR_M` metres of the eye; past it fewer
+/// and fewer, none past `FAR_M`, so one appears only that far out.
+pub(super) const NEAR_M: f32 = 150.0;
+pub(super) const FAR_M: f32 = 400.0;
 /// Metres a tree's middle keeps from the edge of a way and of a building:
 /// the widest cone's radius and a metre.
 const CLEAR_M: f32 = TALL.1 * WIDE + 1.0;
 /// Metres more a tree keeps from a tunnel's mouth, on the slope it cuts.
 const MOUTH_M: f32 = 10.0;
 
+/// Whether a tree `d` metres from the eye stands, `u` (0 to 1) drawn
+/// for it once: all within `NEAR_M`, none past `FAR_M`. One that stands
+/// stands nearer too, so as the eye comes closer trees only join, far out.
+fn stands(d: f32, u: f32) -> bool {
+    d < NEAR_M + (FAR_M - NEAR_M) * (1.0 - u)
+}
+
+/// Whether the tree of hash `h` is drawn `d` metres from the eye.
+pub(super) fn drawn(d: f32, h: u64) -> bool {
+    stands(d, unit(h >> 32))
+}
+
+/// Metres the tree of hash `h` is tall.
+pub(super) fn tall(h: u64) -> f32 {
+    TALL.0 + (TALL.1 - TALL.0) * unit(h >> 48)
+}
+
+/// Metres from the middle of a tree `tall` metres high that it stops
+/// things `up` metres over its foot, or only its trunk does if `low`.
+pub(super) fn girth(tall: f32, up: f32, low: bool) -> f32 {
+    let cone = (tall - up) * WIDE;
+    if low { cone.min(TRUNK_M) } else { cone }
+}
+
 /// Which cells of one tile's part of the lattice hold a tree.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Stands {
     /// Cells across the tile, and the tile's first cell on the lattice.
     pub(super) n: u32,
     origin: [u64; 2],
     bits: Vec<u64>,
+    /// Stands for the content: equal stands have equal ids.
+    #[serde(skip)]
+    id: u64,
+}
+
+impl std::fmt::Debug for Stands {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Stands({} cells across)", self.n)
+    }
 }
 
 /// What keeps trees off the woods: ways and buildings, each as a
@@ -61,7 +107,7 @@ impl Stands {
     }
 
     /// The trees of tile `key` where `wood` says, off what `clear` holds.
-    fn of(key: &TileKey, wood: impl Fn([f32; 2]) -> bool, clear: &Clear<'_>) -> Self {
+    pub(super) fn of(key: &TileKey, wood: impl Fn([f32; 2]) -> bool, clear: &Clear<'_>) -> Self {
         if key.z < MIN_ZOOM {
             return Stands::default();
         }
@@ -71,6 +117,7 @@ impl Stands {
             n,
             origin,
             bits: vec![0; (n as usize * n as usize).div_ceil(64)],
+            id: 0,
         };
         let mut across: Vec<Vec<Edge>> = vec![Vec::new(); clear.water.len()];
         for j in 0..n {
@@ -109,7 +156,19 @@ impl Stands {
                 }
             }
         }
+        let mut hasher = DefaultHasher::new();
+        (s.origin, &s.bits).hash(&mut hasher);
+        s.id = hasher.finish();
         s
+    }
+
+    pub(super) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Whether the tile holds a tree.
+    pub(super) fn any(&self) -> bool {
+        self.bits.iter().any(|&b| b != 0)
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -156,6 +215,41 @@ impl Stands {
         rows.flat_map(move |j| cols.clone().map(move |i| (i, j)))
             .filter(|&(i, j)| self.get(i, j))
             .map(|(i, j)| (self.spot(i, j), self.hash(i, j)))
+    }
+
+    /// As [`Stands::within`], the trees within `r` tile units of the way
+    /// from `s`, `len` along the unit `u`, and some beside.
+    pub(super) fn along(
+        &self,
+        s: [f64; 2],
+        u: [f64; 2],
+        len: f64,
+        r: f64,
+        mut each: impl FnMut([f32; 2], u64),
+    ) {
+        let n = f64::from(self.n);
+        let cells = |a: f64, b: f64| {
+            let at = |t: f64| (t * n).floor().clamp(0.0, n) as u32;
+            at(a.min(b) - r)..(at(a.max(b) + r) + 1).min(self.n)
+        };
+        for j in cells(s[1], s[1] + u[1] * len) {
+            // The stretch of the way within reach of this row.
+            let (lo, hi) = (f64::from(j) / n - r, f64::from(j + 1) / n + r);
+            let (a, b) = if u[1].abs() < 1e-9 {
+                (0.0, len)
+            } else {
+                let (a, b) = ((lo - s[1]) / u[1], (hi - s[1]) / u[1]);
+                (a.min(b).max(0.0), a.max(b).min(len))
+            };
+            if a > b {
+                continue;
+            }
+            for i in cells(s[0] + u[0] * a, s[0] + u[0] * b) {
+                if self.get(i, j) {
+                    each(self.spot(i, j), self.hash(i, j));
+                }
+            }
+        }
     }
 }
 
@@ -346,5 +440,37 @@ mod tests {
     fn no_tree_stands_on_a_coarse_tile() {
         let s = Stands::of(&TileKey::new(12, 3637, 1612), |_| true, &Clear::default());
         assert_eq!(trees(&s).len(), 0);
+    }
+
+    #[test]
+    fn a_tree_joins_only_far_out_and_stays_as_the_eye_comes_closer() {
+        for k in 0..1000 {
+            let u = k as f32 / 1000.0;
+            let first = (0..2000)
+                .map(|m| FAR_M + 100.0 - m as f32)
+                .find(|&d| stands(d, u))
+                .expect("stands near the eye");
+            assert!(first >= NEAR_M - 1.0, "{u}: appears at {first} m");
+            assert!((0..first as i32).all(|d| stands(d as f32, u)), "{u}");
+        }
+    }
+
+    #[test]
+    fn the_trees_along_a_way_are_all_those_near_it() {
+        let s = Stands::of(&TileKey::new(14, 14549, 6451), |_| true, &Clear::default());
+        for (from, bearing) in [([0.5, 0.5], 0.0f64), ([0.2, 0.9], 1.1), ([0.99, 0.5], 4.0)] {
+            let u = [bearing.sin(), -bearing.cos()];
+            let (len, r) = (0.05, 0.003);
+            let mut got = Vec::new();
+            s.along(from, u, len, r, |p, _| got.push(p));
+            let end = [from[0] + u[0] * len, from[1] + u[1] * len];
+            let single = |p: [f64; 2]| p.map(|v| v as f32);
+            for p in trees(&s) {
+                if off(single(from), single(end), p) < r as f32 {
+                    assert!(got.contains(&p), "{p:?} from {from:?} at {bearing}");
+                }
+            }
+            assert!((10..400).contains(&got.len()), "{}", got.len());
+        }
     }
 }

@@ -865,6 +865,12 @@ impl Placement {
         p
     }
 
+    /// Whether the tile comes within `r` metres of `east`, `north`.
+    pub(super) fn near(&self, east: f32, north: f32, r: f32) -> bool {
+        let r = r / self.scale;
+        (self.local(east, north).iter()).all(|t| (-r..=1.0 + r).contains(t))
+    }
+
     pub(super) fn ground(&self, cam: &Camera, p: [f32; 2]) -> [f32; 2] {
         let [east, north] = self.at(p);
         cam.turn(east, north)
