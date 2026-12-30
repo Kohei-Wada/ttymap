@@ -83,6 +83,8 @@ pub struct App {
     /// The sky a plugin set for the session, sent again to a restarted
     /// engine.
     sky: Option<ttymap_engine::config::Sky>,
+    /// The weather a plugin set, sent again to a restarted engine.
+    weather: ttymap_engine::config::Weather,
     /// The user's own colors, kept across theme switches.
     colors: ColorOverrides,
     ui_theme: UiTheme,
@@ -126,6 +128,7 @@ pub struct App {
     stepped_at: Option<Instant>,
     /// The time the last `Draw` was sent for, unix seconds.
     drawn_for: f64,
+    drawn_at: Instant,
     /// The id of the `Draw` the latest map frame answers.
     frame_draw: u64,
     /// Control requests answered later: `wait` and `screen`.
@@ -140,6 +143,8 @@ pub struct App {
     restore: Option<crate::restart::View>,
 }
 
+/// Time between the frames of a still view whose weather moves.
+const WEATHER_INTERVAL: Duration = Duration::from_micros(66_667);
 /// Paint at most ~60 Hz, the rate a terminal emulator redraws at.
 const MIN_PAINT_INTERVAL: Duration = Duration::from_micros(16_667);
 /// Longest a paint waits for a requested map frame that never comes.
@@ -206,6 +211,8 @@ impl App {
             running: true,
             theme_id,
             sky: None,
+            weather: Default::default(),
+            drawn_at: Instant::now(),
             colors,
             ui_theme,
             lua,
@@ -311,7 +318,7 @@ impl App {
                     .mode_3d()
                     .then(|| self.lua.clock_turns_in())
                     .flatten();
-                match wait.into_iter().chain(turn).min() {
+                match wait.into_iter().chain(turn).chain(self.weather_due()).min() {
                     Some(wait) => match event_rx.recv_timeout(wait) {
                         Ok(event) => self.handle_event(event, event_tx),
                         Err(RecvTimeoutError::Timeout) => {}
@@ -408,6 +415,7 @@ impl App {
             .overlay
             .should_redraw(self.lua.objects_unsent(), self.lua.animating())
             || self.sky_minute_turned(self.lua.clock())
+            || self.weather_due() == Some(Duration::ZERO)
         {
             self.request_map_redraw();
         }
@@ -653,6 +661,11 @@ impl App {
                 self.map.set_sky(sky);
                 self.request_map_redraw();
             }
+            UserCommand::SetWeather(weather) => {
+                self.weather = weather;
+                self.map.set_weather(weather);
+                self.request_map_redraw();
+            }
             UserCommand::RestartEngine => self.restart_engine(),
             UserCommand::RestartTtymap => match self.restart_refused {
                 Some(why) => self.pending_events.push(Event::Notify {
@@ -681,6 +694,7 @@ impl App {
                 if let Some(sky) = self.sky {
                     self.map.set_sky(sky);
                 }
+                self.map.set_weather(self.weather);
                 self.request_map_redraw();
                 self.pending_events.push(Event::Notify {
                     message: "Engine restarted".into(),
@@ -763,6 +777,7 @@ impl App {
         let id = self.paint_pacer.frame_requested(Instant::now());
         let (now, held) = (unix_now(), self.lua.held_clock());
         self.drawn_for = held.unwrap_or(now);
+        self.drawn_at = Instant::now();
         self.map
             .request_redraw(id, (now, held), mode, viewport, overlays);
         id
@@ -772,6 +787,14 @@ impl App {
     /// the world's clock at `now`.
     fn sky_minute_turned(&self, now: f64) -> bool {
         self.map_state.mode_3d() && (now / 60.0).floor() != (self.drawn_for / 60.0).floor()
+    }
+
+    /// How long until a still 3D view whose weather moves wants its next
+    /// frame; `None` while nothing in it moves.
+    fn weather_due(&self) -> Option<Duration> {
+        let moving = self.map_frame.as_ref().is_some_and(|f| f.moving);
+        (moving && self.map_state.mode_3d())
+            .then(|| WEATHER_INTERVAL.saturating_sub(self.drawn_at.elapsed()))
     }
 
     /// Build the [`Context`] snapshot read by component hooks.
@@ -1283,6 +1306,64 @@ mod tests {
             assert_eq!(got.len(), again, "{mode}: {got:?}");
             assert!(got.iter().all(|&t| t == app.drawn_for));
         }
+    }
+
+    #[test]
+    fn a_still_3d_view_is_drawn_again_only_while_its_weather_moves() {
+        let plugin = r#"ttymap.map.set_camera{ mode = "3d" }"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(plugin, engine);
+        let mut terminal = terminal();
+        let draws = || {
+            let draw = |c: &EngineCommand| matches!(c, EngineCommand::Draw { .. });
+            commands.try_iter().filter(draw).count()
+        };
+        app.paint(&mut terminal).unwrap();
+        draws();
+        let frame = |moving| {
+            let mut f = MapFrame::new(Vec::new(), 0, 0);
+            f.moving = moving;
+            Some(Arc::new(f))
+        };
+        for (moving, again) in [(false, 0), (true, 1)] {
+            app.map_frame = frame(moving);
+            app.drawn_at -= Duration::from_secs(1);
+            app.paint(&mut terminal).unwrap();
+            assert_eq!(draws(), again, "moving: {moving}");
+        }
+        let due = app.weather_due().expect("the next frame");
+        assert!(due > Duration::ZERO && due <= WEATHER_INTERVAL, "{due:?}");
+        app.map_frame = frame(false);
+        assert_eq!(app.weather_due(), None);
+    }
+
+    #[test]
+    fn the_engine_gets_a_plugins_weather_until_its_handle_goes() {
+        let plugin = r#"held = ttymap.map.set_weather{ cloud = 0.5, visibility = 800 }"#;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (engine, commands) = EngineHandle::capturing(tx);
+        let mut app = app_with(plugin, engine);
+        let sent = || {
+            commands
+                .try_iter()
+                .filter_map(|c| match c {
+                    EngineCommand::SetWeather(w) => Some(w),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let set = ttymap_engine::config::Weather {
+            cloud: 0.5,
+            visibility: Some(800.0),
+        };
+        app.apply_lua_ops();
+        assert_eq!(sent(), [set]);
+        assert_eq!(app.weather, set);
+        app.lua.ctl_eval("held:remove()").unwrap();
+        app.apply_lua_ops();
+        assert_eq!(sent(), [Default::default()]);
+        assert_eq!(app.weather, Default::default());
     }
 
     #[test]

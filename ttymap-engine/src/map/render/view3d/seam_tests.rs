@@ -3,7 +3,7 @@
 //! the dot buffers or the cells, so another drawer could take their
 //! output.
 
-const DOT_SIDE: [&str; 5] = ["layers", "pack", "record", "mod", "seam_tests"];
+const DOT_SIDE: [&str; 6] = ["layers", "pack", "record", "mod", "seam_tests", "weather"];
 /// Modules that still write cells themselves.
 const KNOWN: [&str; 2] = ["labels", "marks"];
 const BANNED: [&str; 7] = [

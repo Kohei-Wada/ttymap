@@ -141,7 +141,7 @@ pub(super) fn place(
     labels: &[Projected],
     at: &Anchor,
     cells: &mut [MapCell],
-    (bg, face): (Color, Color),
+    under: Option<(Color, Color)>,
     models: &Models,
     held: &mut HashMap<String, f64>,
     now: f64,
@@ -192,8 +192,12 @@ pub(super) fn place(
             if w == 0 {
                 continue;
             }
-            // On a building's face, the face stays behind the text.
-            let bg = if cells[i].bg == face { face } else { bg };
+            // On a building's face, the face stays behind the text, and in
+            // weather whatever it made of the cell.
+            let bg = match under {
+                Some((bg, face)) if cells[i].bg != face => bg,
+                _ => cells[i].bg,
+            };
             cells[i] = MapCell {
                 ch,
                 fg: l.label.color,
@@ -289,7 +293,7 @@ mod tests {
             &[at(&label("Shinjuku"), 10, 5)],
             &tokyo(),
             &mut cells,
-            (ground, face),
+            Some((ground, face)),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -313,7 +317,7 @@ mod tests {
             &[at(&wide, COLS - 2, 5)],
             &tokyo(),
             &mut cells,
-            (Indexed(0), Indexed(0)),
+            Some((Indexed(0), Indexed(0))),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -329,7 +333,7 @@ mod tests {
             &[at(&wide, COLS - 3, 5)],
             &tokyo(),
             &mut cells,
-            (Indexed(0), Indexed(0)),
+            Some((Indexed(0), Indexed(0))),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -347,7 +351,7 @@ mod tests {
             &[at(&a, 20, 5), at(&b, 20, 5)],
             &tokyo(),
             &mut cells,
-            (Indexed(0), Indexed(0)),
+            Some((Indexed(0), Indexed(0))),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -363,7 +367,7 @@ mod tests {
             &[at(&a, 10, 1), at(&b, 25, 8)],
             &tokyo(),
             &mut cells,
-            (Indexed(0), Indexed(0)),
+            Some((Indexed(0), Indexed(0))),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -379,7 +383,7 @@ mod tests {
             &[at(&a, 1, 5)],
             &tokyo(),
             &mut cells,
-            (Indexed(0), Indexed(0)),
+            Some((Indexed(0), Indexed(0))),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -397,7 +401,7 @@ mod tests {
             &[at(&a, 20, 6), north],
             &tokyo(),
             &mut cells,
-            (Indexed(0), Indexed(0)),
+            Some((Indexed(0), Indexed(0))),
             &Models::new(COLS, ROWS, COLS * 2, std::iter::empty()),
             &mut HashMap::new(),
             0.0,
@@ -442,7 +446,7 @@ mod tests {
             labels,
             &at,
             &mut cells,
-            (Indexed(0), Indexed(0)),
+            Some((Indexed(0), Indexed(0))),
             models,
             held,
             now,

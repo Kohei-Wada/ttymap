@@ -320,6 +320,8 @@ mod shipped_tests;
 
 #[cfg(test)]
 mod sky_tests;
+#[cfg(test)]
+mod weather_tests;
 
 #[cfg(test)]
 mod test_support;

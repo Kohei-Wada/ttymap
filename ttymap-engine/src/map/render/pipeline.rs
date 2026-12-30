@@ -151,6 +151,11 @@ impl RenderPipeline {
         self.view3d.sky = sky;
     }
 
+    /// The weather the 3D view eases to from the next frame on.
+    pub fn set_weather(&mut self, weather: crate::config::Weather) {
+        self.view3d.set_weather(weather);
+    }
+
     /// The time the 3D view's sky is drawn for from the next frame on.
     pub fn set_sky_time(&mut self, when: crate::config::Sky) {
         self.view3d.sky.when = when;

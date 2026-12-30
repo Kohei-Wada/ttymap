@@ -262,6 +262,14 @@ fn flat(p: &ColorPalette, el: f64, setting: f64, eye: f64) -> Color {
     }
 }
 
+/// The color of the air far off toward the horizon at `at` and `now`,
+/// `None` without a sky.
+pub(super) fn air(look: &SkyLook, p: &ColorPalette, at: LonLat, now: f64) -> Option<Color> {
+    let (el, setting) = look.sun(at.lon, at.lat, now)?;
+    let c = colors(p, el, setting);
+    Some(mix(c.low, c.horizon, 0.5))
+}
+
 /// What the sky looks like at `lon`, `lat` at `now`: its colors on the
 /// horizon and at the top, `None` without a sky.
 #[cfg(test)]

@@ -153,6 +153,7 @@ impl Engine {
             ))),
             EngineCommand::SetLabelsVisible(visible) => pipeline.set_labels_visible(visible),
             EngineCommand::SetSky(sky) => pipeline.set_sky_time(sky),
+            EngineCommand::SetWeather(weather) => pipeline.set_weather(weather),
             EngineCommand::SetLayerVisible { layer, visible } => {
                 pipeline.set_layer_visible(&layer, visible)
             }

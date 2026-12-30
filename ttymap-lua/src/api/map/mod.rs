@@ -59,6 +59,8 @@ pub(super) struct HostMap {
     drivers: Rc<Drivers>,
     /// The sky `set_sky` set for the session; `None` keeps the option's.
     sky: Cell<Option<ttymap_engine::config::Sky>>,
+    /// Counts the weathers set: the last one's handle takes it back.
+    weather: Rc<Cell<u64>>,
 }
 
 impl HostMap {
@@ -76,8 +78,29 @@ impl HostMap {
             plugins,
             drivers,
             sky: Cell::new(None),
+            weather: Rc::default(),
         }
     }
+}
+
+/// What `set_weather` takes: each amount a number from 0 up.
+fn read_weather(spec: &Table) -> mlua::Result<ttymap_engine::config::Weather> {
+    check_opts(Some(spec), "set_weather", &["cloud", "visibility"])?;
+    let amount = |name: &str, most: f64| match spec.get::<Option<f64>>(name)? {
+        Some(v) if !(0.0..=most).contains(&v) => Err(mlua::Error::runtime(format!(
+            "set_weather: {name} must be a number from 0{}",
+            if most.is_finite() {
+                format!(" to {most}")
+            } else {
+                " up".into()
+            }
+        ))),
+        v => Ok(v.map(|v| v as f32)),
+    };
+    Ok(ttymap_engine::config::Weather {
+        cloud: amount("cloud", 1.0)?.unwrap_or(0.0),
+        visibility: amount("visibility", f64::MAX)?,
+    })
 }
 
 /// Charge the plugin running now, or else the caller, what `op` sends.
@@ -269,6 +292,28 @@ impl HostMap {
                 .borrow_mut()
                 .push(Op::Command(UserCommand::SetSky(sky)));
             Ok(())
+        });
+
+        // `ttymap.map.set_weather{ cloud=, visibility= }` — the weather the
+        // 3D view's sky shows, until the handle's `:remove()` or another
+        // `set_weather`.
+        methods.add_method("set_weather", |_, this, spec: Table| {
+            let weather = read_weather(&spec)?;
+            let id = this.weather.get() + 1;
+            this.weather.set(id);
+            let send = |ops: &OpsBuffer, w| {
+                ops.borrow_mut()
+                    .push(Op::Command(UserCommand::SetWeather(w)));
+            };
+            send(&this.ops, weather);
+            let (ops, last) = (this.ops.clone(), Rc::clone(&this.weather));
+            Ok(crate::bridge::event_handle::EventHandle::new(Rc::new(
+                move || {
+                    if last.get() == id {
+                        send(&ops, Default::default());
+                    }
+                },
+            )))
         });
         methods.add_method("sky", |lua, this, ()| {
             let sky = match this.sky.get() {

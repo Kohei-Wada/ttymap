@@ -71,6 +71,34 @@ pub enum Sky {
     Look(SkyTime),
 }
 
+/// The weather the 3D view's sky shows, in physical amounts; none by
+/// default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Weather {
+    /// Share of the sky clouds cover, 0 to 1.
+    pub cloud: f32,
+    /// Metres seen through the air; `None` for clear air.
+    pub visibility: Option<f32>,
+}
+
+impl Weather {
+    /// The weather `t` of the way from this one to `to`.
+    pub fn toward(self, to: Self, t: f32) -> Self {
+        if t >= 1.0 {
+            return to;
+        }
+        let mix = |a: f32, b: f32| a + (b - a) * t.max(0.0);
+        // What the air takes from the sight, not how far one sees, so that
+        // clear air has a number.
+        let murk = |v: Option<f32>| v.map_or(0.0, |v| 1.0 / v.max(1.0));
+        let m = mix(murk(self.visibility), murk(to.visibility));
+        Weather {
+            cloud: mix(self.cloud, to.cloud),
+            visibility: (m > 0.0).then(|| 1.0 / m),
+        }
+    }
+}
+
 /// The four looks of the 3D view's sky.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkyTime {

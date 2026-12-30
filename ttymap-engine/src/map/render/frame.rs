@@ -81,6 +81,10 @@ pub struct MapFrame {
     /// The inset the overlays asked for, drawn at the frame's time.
     #[serde(default)]
     pub inset: Option<Box<MapFrame>>,
+    /// Whether the weather in it moves with time, so that a still view
+    /// wants drawing again soon.
+    #[serde(default)]
+    pub moving: bool,
 }
 
 fn square() -> f64 {
@@ -108,6 +112,7 @@ impl MapFrame {
             missing: 0,
             render_ms: 0.0,
             inset: None,
+            moving: false,
         }
     }
 
